@@ -8,6 +8,8 @@ import os
 import re
 import subprocess
 
+from . import gitinfo
+
 _FLAGS = re.IGNORECASE
 
 CUES = [re.compile(p, _FLAGS) for p in [
@@ -52,8 +54,42 @@ def sentences(text):
     return [s.strip() for s in _SENTENCE_SPLIT.split(_norm(text)) if s.strip()]
 
 
+# Words that make an instruction durable: with one of these it is a rule even if it
+# also reads like a request ("Just so you know, we never push on Fridays").
+_DURABLE = re.compile(
+    r"\b(?:from now on|going forward|in (?:the )?future|always|never|until|"
+    r"we(?:'ve)? (?:decided|agreed|chose)|remember|alone|instead|"
+    r"stop (?:using|doing|running|adding|calling|editing)|the reason|that's why|"
+    r"let's|lets|we'll|we will)\b", _FLAGS)
+# One-off instructions for this reply or this task, not rules:
+# "Answer in two sentences and don't edit files", "don't commit anything yet".
+_ONE_OFF = re.compile(
+    r"^(?:please\s+)?(?:answer|reply|respond|explain|tell me|show me|just|summari[sz]e|list|describe)\b"
+    r"|\b(?:for now|this time|right now|yet|in (?:this|your) (?:reply|answer|response|task|session))\b"
+    r"|\b(?:don't|dont|do not)\s+(?:\w+\s+)?(?:edit|touch|change|modify|delete|commit|push|run|add|remove)"
+    r"\s+(?:any\s+|the\s+)?(?:files?|anything|it|them|that|this|code|yet|now)\b"
+    r"(?!\s+(?:in|under|inside|from|at)\b)", _FLAGS)
+
+
 def is_cue(sentence):
-    return any(p.search(sentence) for p in CUES)
+    if not any(p.search(sentence) for p in CUES):
+        return False
+    return not (_ONE_OFF.search(sentence) and not _DURABLE.search(sentence))
+
+
+_LEAD_IN = re.compile(
+    r"^(?:(?:ok(?:ay)?|so|also|oh|and|but|btw|by the way|fyi|heads[- ]up|one more thing|one thing|"
+    r"(?:a )?quick note|note|just so you know|before we start|before you start|thanks|thank you|"
+    r"alright|actually|hey)\b[\s,:;.!\-\u2013\u2014]*)+", _FLAGS)
+
+
+def trim_lead_in(sentence):
+    """Drop conversational lead-ins ("Quick note before we start:") from saved text."""
+    s = _LEAD_IN.sub("", sentence).strip()
+    head, colon, tail = s.partition(":")
+    if colon and tail.strip() and len(head.split()) <= 8 and not is_cue(head) and is_cue(tail):
+        s = tail.strip()
+    return s or sentence
 
 
 def cue_sentences(text):
@@ -111,7 +147,9 @@ def extract_until(text, project):
         return None
     branch = find_branch(project, m.group(2)) if m.group(3).lower() in ("merged", "lands", "landed") else None
     if branch:
-        return {"type": "branch_merged", "value": branch}
+        until = {"type": "branch_merged", "value": branch}
+        until.update(gitinfo.snapshot(project, branch))
+        return until
     return {"type": "text", "value": m.group(1).strip()}
 
 
@@ -162,7 +200,7 @@ def extract_rule(prompt, project):
     idx = [i for i, s in enumerate(all_s) if is_cue(s)]
     if not idx:
         return None
-    text = " ".join(all_s[i] for i in idx)
+    text = " ".join(trim_lead_in(all_s[i]) for i in idx)
     why = ""
     m = _WHY_IN.search(text)
     if m:

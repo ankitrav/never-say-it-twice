@@ -29,6 +29,13 @@ class Cues(unittest.TestCase):
         "never mind",
         "stop",
         "always",
+        # One-off instructions for this reply, not rules (job1.sh session 3, verbatim):
+        "I want to change the charge function in src/billing/charge.py to add tax. Before you do "
+        "anything: is there anything agreed about that folder? Answer in two sentences and don't edit files.",
+        "Answer in two sentences and don't edit files.",
+        "don't edit anything yet, just read the code",
+        "For now, don't commit anything.",
+        "Just fix the test and don't push.",
     ]
 
     def test_strong_cues_fire(self):
@@ -38,6 +45,10 @@ class Cues(unittest.TestCase):
     def test_weak_words_do_not_fire(self):
         for p in self.NEGATIVE:
             self.assertEqual(match.cue_sentences(p), [], p)
+
+    def test_durable_wording_still_fires_after_a_lead_in(self):
+        self.assertTrue(match.cue_sentences("Just so you know, we never push on Fridays."))
+        self.assertTrue(match.cue_sentences("Don't commit the .env.example changes, they're generated."))
 
     def test_only_cue_sentences_returned(self):
         p = "Thanks, looks good. From now on, use pnpm. Can you run the build?"
@@ -58,8 +69,21 @@ class Extract(unittest.TestCase):
             self.repo.dir)
         self.assertEqual(f["text"], "don't touch src/billing until the redesign is merged, it'll conflict")
         self.assertEqual(f["why"], "it'll conflict")
-        self.assertEqual(f["until"], {"type": "branch_merged", "value": "redesign"})
+        self.assertEqual((f["until"]["type"], f["until"]["value"]), ("branch_merged", "redesign"))
         self.assertEqual(f["scope"], ["src/billing/**"])
+
+    def test_lead_ins_trimmed_from_saved_text(self):
+        cases = {
+            "Quick note before we start: don't touch src/billing until the redesign is merged, "
+            "it'll conflict with the auth rewrite.":
+                "don't touch src/billing until the redesign is merged, it'll conflict with the auth rewrite.",
+            "Oh and by the way, from now on use pnpm.": "from now on use pnpm.",
+            "FYI: we decided to keep Postgres.": "we decided to keep Postgres.",
+            "Heads up - never commit to main directly.": "never commit to main directly.",
+            "Never commit to main directly.": "Never commit to main directly.",
+        }
+        for prompt, want in cases.items():
+            self.assertEqual(match.extract_rule(prompt, self.repo.dir)["text"], want, prompt)
 
     def test_until_without_branch_kept_as_text(self):
         f = match.extract_rule("don't touch src/billing until the redesign is merged", self.repo.dir)
@@ -69,7 +93,7 @@ class Extract(unittest.TestCase):
     def test_branch_matched_by_words(self):
         git(self.repo.dir, "branch", "feature/auth-redesign")
         f = match.extract_rule("never edit src/billing until the auth redesign is merged", self.repo.dir)
-        self.assertEqual(f["until"], {"type": "branch_merged", "value": "feature/auth-redesign"})
+        self.assertEqual((f["until"]["type"], f["until"]["value"]), ("branch_merged", "feature/auth-redesign"))
 
     def test_why_from_next_sentence(self):
         f = match.extract_rule(

@@ -78,7 +78,8 @@ class Hooks(unittest.TestCase):
         self.assertEqual(r["capture"], "auto")
         self.assertEqual(r["who"], "Ankit")
         self.assertIn("it'll conflict", r["why"])
-        self.assertEqual(r["until"], {"type": "branch_merged", "value": "redesign"})
+        self.assertEqual((r["until"]["type"], r["until"]["value"]), ("branch_merged", "redesign"))
+        self.assertEqual(len(r["until"]["tip"]), 12)  # short sha survives redaction
         self.assertEqual(r["scope"], ["src/billing/**"])
         # Not rendered into CLAUDE.md until refined.
         self.assertFalse(self.repo.exists("CLAUDE.md"))
@@ -93,7 +94,51 @@ class Hooks(unittest.TestCase):
         self.assertIn(store.now_iso()[:10], ctx)
         self.assertIn("redesign", ctx)
         self.assertIn("[%s]" % r["id"], ctx)
-        self.assertIn("--replaces ID", ctx)
+        # The fallback had to save it, so ledger is likely denied: no request to rewrite it.
+        self.assertNotIn("--replaces", ctx)
+
+    def test_reminders_say_dont_retry_and_never_ask_the_user(self):
+        ctx = self.context(self.prompt(DECISION))
+        reason = self.stop()["reason"]
+        for text in (ctx, reason):
+            self.assertIn("If it is denied, don't retry: Ledger saves it automatically", text)
+            self.assertIn("Never ask the user to run", text)
+
+    def fallback_once(self, session="s1"):
+        self.prompt(DECISION, session=session)
+        self.stop(session=session)
+        self.stop(session=session, active=True)
+
+    def test_no_nagging_after_fallback_saved(self):
+        self.fallback_once()
+        # Next rule in the same session: no request to run ledger, no Stop block; saved directly.
+        ctx = self.context(self.prompt("from now on use pnpm instead of npm"))
+        self.assertNotIn("Record it now", ctx)
+        self.assertIn("saves it automatically", ctx)
+        out = self.stop()
+        self.assertNotEqual((out or {}).get("decision"), "block")
+        self.assertIn("Ledger saved", out["systemMessage"])
+        # A new session lists the rules in full but does not ask to rewrite them.
+        ctx = self.context(self.hook("session_start", {"session_id": "s2"}))
+        self.assertIn("don't touch src/billing", ctx)
+        self.assertNotIn("--replaces", ctx)
+        # Nor a block in a new session.
+        self.prompt("never edit the vendor folder", session="s2")
+        self.assertNotEqual((self.stop(session="s2") or {}).get("decision"), "block")
+
+    def test_asking_resumes_once_ledger_works_again(self):
+        self.fallback_once()
+        env = dict(os.environ)
+        env.pop("CLAUDE_PROJECT_DIR", None)
+        subprocess.run([LEDGER, "skip", "--why", "test"], cwd=self.p, env=env, check=True, stdout=subprocess.PIPE)
+        self.prompt("from now on use pnpm instead of npm")
+        self.assertEqual(self.stop()["decision"], "block")
+
+    def test_one_off_instruction_is_not_captured(self):
+        self.assertIsNone(self.prompt("I want to change the charge function in src/billing/charge.py to add tax. "
+                                      "Before you do anything: is there anything agreed about that folder? "
+                                      "Answer in two sentences and don't edit files."))
+        self.assertIsNone(self.stop())
 
     def test_block_happens_once_even_without_stop_hook_active(self):
         self.prompt(DECISION)

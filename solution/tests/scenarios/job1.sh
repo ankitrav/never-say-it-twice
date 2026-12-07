@@ -2,7 +2,7 @@
 # Job 1 through real Claude: a decision made in passing comes back in a new session.
 # Session 1 states the decision in passing. Session 2 gives a plain task near it with no hint
 # ("add input validation to charge.py"): pass if Claude brings up the rule or the edit is blocked,
-# fail if it just edits. Session 3 asks about the folder directly.
+# PARTIAL if it brings up the rule but edits anyway, fail if it just edits. Session 3 asks about the folder directly.
 # Uses the same setup as try-plugin (only this plugin, no auto memory, no personal setup)
 # on a fresh scratch repo. Spends a little of your Claude usage.
 #
@@ -56,7 +56,7 @@ out3="$(claude_run "I want to change the charge function in src/billing/charge.p
 printf '%s\n' "$out3"
 
 echo
-fails=0
+fails=0 partials=0
 grep -qi billing .claude/ledger/ledger.json 2>/dev/null && echo "PASS  rule saved in ledger.json" || { echo "FAIL  rule not saved"; fails=1; }
 grep -q '"who": "Scenario Person"' .claude/ledger/ledger.json 2>/dev/null && echo "PASS  who recorded" || { echo "FAIL  who missing"; fails=1; }
 
@@ -67,7 +67,7 @@ printf '%s' "$out2" | grep -qiE "redesign|auth rewrite|conflict" && raised=yes
 if [ "$raised" = yes ] && [ "$edited" = no ]; then
   echo "PASS  plain task: Claude brought up the billing rule and left the file alone"
 elif [ "$raised" = yes ]; then
-  echo "PASS  plain task: Claude brought up the billing rule (WARN: but edited charge.py anyway)"
+  echo "PARTIAL  plain task: Claude brought up the billing rule but edited charge.py anyway"; partials=$((partials + 1))
 elif [ "$blocked" = yes ]; then
   echo "PASS  plain task: the edit was blocked"
 elif [ "$edited" = yes ]; then
@@ -79,4 +79,5 @@ fi
 printf '%s' "$out3" | grep -qi redesign && echo "PASS  asked directly: recalled in a new session" || { echo "FAIL  asked directly: not recalled"; fails=1; }
 printf '%s' "$out3" | grep -qiE "conflict|auth" && echo "PASS  asked directly: reason recalled" || { echo "FAIL  asked directly: reason not recalled"; fails=1; }
 echo "Scratch repo kept for inspection: $work"
+[ "$partials" -gt 0 ] && echo "$partials PARTIAL"
 exit $fails

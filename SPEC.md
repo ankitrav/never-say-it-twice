@@ -115,17 +115,20 @@ A nudge alone is easy for Claude to ignore, so a code check backs it up.
    - `we (decided|agreed|chose)`, `(let's|we'll) (use|stick with|go with)`
    - `leave .* alone`, `use \S+ instead( of)?`, `instead of \S+,? use`, `stop (using|doing|running|adding)`
    - `the reason (is|was)`, `that's why we`
+   A cue sentence that reads as a **one-off instruction** for this reply or task is not a rule, unless it also has durable wording (always, never, until, from now on, we decided, instead, ...). One-off means it starts with answer/reply/explain/tell me/just/list, says for now/this time/yet, or says "don't edit/commit/..." about something generic (files, anything, it, code). Test case, verbatim: "Answer in two sentences and don't edit files."
    On a hit, it injects the instruction to record the rule and lists the 3 most similar existing rules, then sets `state.turn = {"session": S, "prompt": <redacted prompt>, "cue": true, "saved": false, "blocked": false}`. Without a hit, it injects nothing.
 2. The `ledger` CLI itself records `state.last_handled` (a timestamp) when `ledger add`, `ledger learn` or `ledger skip --why W` (Claude judged it not a rule) **succeeds**; a turn counts as saved when `last_handled` is later than the turn's start. This is not set in PreToolUse, because a call that the person never approves never runs. (A timestamp, because Claude's Bash calls don't know the session id.)
 3. `Stop`, first time in the turn: if `cue` and not `saved` and not `blocked` and not `stop_hook_active`, it returns `{"decision": "block", "reason": "The user stated a rule or decision. Record it with `ledger add ...`, or run `ledger skip --why ...` if it isn't a rule."}` and sets `blocked = true`. **It blocks at most once per turn**, so it can never loop.
 4. **Fallback, without any tool call.** On the next Stop of the same turn (or on the first one when `stop_hook_active` is already true), if `saved` is still false, the Stop hook saves the rule itself from the user's prompt. This covers a `ledger` call that was never approved, was denied, or never happened. The final run has no auto-approve, so capture must not depend on a tool call being approved. The self-allow in PreToolUse stays, because it removes the prompt when it works.
-   - Text: the prompt sentences that matched a cue, verbatim after redaction.
+   - Text: the prompt sentences that matched a cue, verbatim after redaction, with conversational lead-ins trimmed ("Quick note before we start:", "Oh and by the way,", "FYI:").
    - Why: the clause after `because`, `since`, `so that`, `as`, `otherwise` or `it'll`/`it will` in those sentences, else "not given".
    - Until: an `until X (is) merged` clause becomes `branch_merged: X` when a branch named like X exists; other `until` clauses are kept as text.
    - Scope: backticked paths and path-like tokens (`src/billing/`, `*.sql`) in those sentences.
    - Who and when: as for `ledger add`. Also `origin: user`, `capture: auto`.
    - Where it goes: `ledger.json`, and **every** SessionStart shows its full text (what, why, who, when, plus until and scope if any) until it is refined, so job 1 recall never depends on a cleanup step. PreToolUse injects it when its scope matches. It is **not** rendered into `CLAUDE.md` or a rules file until Claude refines it with `ledger add --replaces ID`, because every `CLAUDE.md` change must be correct and minimal and a verbatim sentence may not be.
    - The hook tells the person with a one-line `systemMessage`: "Ledger saved: <text>".
+   - **No nagging after a fallback save.** The fallback having to save means the `ledger` command is likely denied or not approved. From then on, until any `ledger` command succeeds again (`state.last_fallback` later than `state.last_handled`): UserPromptSubmit says Ledger saves it automatically and asks for nothing; Stop skips the block and saves directly; SessionStart lists the rules in full without asking to rewrite them.
+   - Every reminder that asks for a `ledger` command adds: "If it is denied, don't retry: Ledger saves it automatically at the end of the turn. Never ask the user to run ledger commands."
    A failed command in this turn with no `ledger learn` afterwards counts as a cue in the same way. Its fallback saves the failed command and the error's first line as a lesson in the same unrendered `capture: auto` state.
 
 ## Hooks
@@ -158,7 +161,7 @@ Anything else is not imported, with no guessing. Imported rules are `origin: imp
 ## Deterministic checks (`checks.py`, run at SessionStart)
 
 - `until`:
-  - `branch_merged`: `git branch --merged <default>` contains it, or `git log --oneline` mentions it
+  - `branch_merged` (`gitinfo.py`): merged only if the branch had commits of its own that are now in the default branch. An empty branch looks merged to `git branch --merged`; it is not. Evidence of own commits, any of: it was ahead of the default branch when the rule was saved (`until.ahead`), its tip moved since then (`until.tip`, a 12-character sha so the redactor keeps it), its tip is off the default branch's first-parent line (merge commit), a merge commit names it, or its reflog has commits. A deleted branch counts as merged only if a merge commit on the default branch names it.
   - `path_exists` / `path_missing`: plain file checks
   - `date`: passed
   - If met, set `retired` with a reason.

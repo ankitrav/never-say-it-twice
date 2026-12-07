@@ -7,17 +7,20 @@ Stop hook's fallback knows it does not need to save anything itself.
 import argparse
 import sys
 
-from . import match, redact, render, store
+from . import gitinfo, match, redact, render, store
 
 UNTIL_TYPES = ("branch_merged", "path_exists", "path_missing", "date")
 
 
-def parse_until(raw):
+def parse_until(raw, project=None):
     if not raw:
         return None
     t, sep, v = raw.partition(":")
     if sep and t in UNTIL_TYPES and v:
-        return {"type": t, "value": v.strip()}
+        until = {"type": t, "value": v.strip()}
+        if t == "branch_merged" and project:
+            until.update(gitinfo.snapshot(project, until["value"]))
+        return until
     return {"type": "text", "value": raw}
 
 
@@ -47,7 +50,7 @@ def cmd_add(project, a):
         "who": a.who,
         "kind": a.kind,
         "scope": a.scope or [],
-        "until": parse_until(a.until),
+        "until": parse_until(a.until, project),
         "refs": a.refs or [],
         "enforce": enforce,
         "replaces": a.replaces,

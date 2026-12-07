@@ -66,7 +66,7 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         r = store.load_ledger(self.p)["rules"][0]
         self.assertEqual(r["scope"], ["src/billing/**"])
-        self.assertEqual(r["until"], {"type": "branch_merged", "value": "redesign"})
+        self.assertEqual((r["until"]["type"], r["until"]["value"]), ("branch_merged", "redesign"))
         self.assertEqual(r["who"], "Maria")
         self.assertTrue(self.repo.exists(".claude/rules/ledger-src-billing.md"))
 

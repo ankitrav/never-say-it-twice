@@ -9,12 +9,26 @@ import shlex
 
 from . import match, redact, render, store
 
+DONT_RETRY = ("If it is denied, don't retry: Ledger saves it automatically at the end of the turn. "
+              "Never ask the user to run ledger commands.")
 USAGE = (
     "Ledger (project memory plugin) is active. When the user states a rule, decision or "
     "convention, even in passing, record it: `ledger add --text \"...\" --why \"...\" "
     "[--who NAME] [--scope GLOB] [--until branch_merged:BRANCH]`. If their words were not a "
-    "rule, run `ledger skip --why \"...\"`. `ledger list` shows what is recorded."
+    "rule, run `ledger skip --why \"...\"`. `ledger list` shows what is recorded. " + DONT_RETRY
 )
+# Once the Stop fallback had to save a rule, the ledger command is likely unavailable
+# (denied or not approved). Until a ledger command succeeds again, Ledger stops asking.
+AUTO_USAGE = (
+    "Ledger (project memory plugin) is active and saves rules the user states automatically; "
+    "you don't need to run anything. Never ask the user to run ledger commands."
+)
+
+
+def auto_mode(state):
+    last_fallback = state.get("last_fallback")
+    last_handled = state.get("last_handled")
+    return bool(last_fallback and (not last_handled or last_fallback > last_handled))
 MAX_AUTO_SHOWN = 20
 
 
@@ -42,13 +56,18 @@ def session_start(inp, project):
     data = store.load_ledger(project)
     if data["rules"]:
         render.render(project, data)
-    parts = [USAGE]
+    quiet = auto_mode(store.load_state(project))
+    parts = [AUTO_USAGE if quiet else USAGE]
     auto = [r for r in data["rules"] if r.get("status") == "active" and r.get("capture") == "auto"]
-    if auto:
+    if auto and quiet:
+        parts.append("Agreed in earlier sessions, saved by Ledger from the user's own words. "
+                     "Treat these as agreed rules:")
+    elif auto:
         parts.append(
             "Agreed in earlier sessions, saved from the user's own words and not yet cleaned up. "
             "Treat these as agreed rules. When convenient, rewrite each as one short rule with "
-            "`ledger add --replaces ID --text ... --why ...` (keep who said it with --who):")
+            "`ledger add --replaces ID --text ... --why ...` (keep who said it with --who). " + DONT_RETRY)
+    if auto:
         parts += [describe_full(r) for r in auto[-MAX_AUTO_SHOWN:]]
     return _context("SessionStart", "\n".join(parts))
 
@@ -75,6 +94,11 @@ def user_prompt_submit(inp, project):
             for old in sorted(turns, key=lambda k: turns[k].get("start", ""))[:-20]:
                 del turns[old]
     stated = redact.redact(" ".join(cues))
+    if auto_mode(store.load_state(project)):
+        return _context("UserPromptSubmit", (
+            'Ledger: the user\'s message states a rule or decision: "%s". Ledger saves it automatically '
+            "at the end of this turn; you don't need to run anything. Never ask the user to run "
+            "ledger commands." % stated))
     msg = [
         'Ledger: the user\'s message states a rule or decision: "%s".' % stated,
         "Record it now with `ledger add --text \"<one short sentence>\" --why \"<their reason>\"`, "
@@ -85,7 +109,7 @@ def user_prompt_submit(inp, project):
     if sims:
         msg.append("If it updates one of these existing rules, add --replaces ID instead of a new rule:")
         msg += ["  %s: %s" % (r["id"], redact.redact(r.get("text", ""))) for r in sims]
-    msg.append("If it is not a rule after all, run `ledger skip --why \"...\"`.")
+    msg.append("If it is not a rule after all, run `ledger skip --why \"...\"`. " + DONT_RETRY)
     return _context("UserPromptSubmit", "\n".join(msg))
 
 
@@ -94,20 +118,21 @@ def user_prompt_submit(inp, project):
 
 def stop(inp, project):
     session = inp.get("session_id") or "default"
-    turn = store.load_state(project).get("turns", {}).get(session)
+    state = store.load_state(project)
+    turn = state.get("turns", {}).get(session)
     if not turn or not turn.get("cue") or turn.get("done"):
         return None
     if store.handled_since(project, turn.get("start")):
         _update_turn(project, session, done=True)
         return None
-    if not turn.get("blocked") and not inp.get("stop_hook_active"):
+    if not turn.get("blocked") and not inp.get("stop_hook_active") and not auto_mode(state):
         _update_turn(project, session, blocked=True)
         return {
             "decision": "block",
             "reason": ("Ledger: the user stated a rule or decision this turn and it is not recorded yet. "
                        "Record it with `ledger add --text \"...\" --why \"...\"` (plus --scope/--until/--who "
                        "if they apply), or run `ledger skip --why \"...\"` if it is not a rule. "
-                       "Then finish your reply."),
+                       + DONT_RETRY + " Then finish your reply."),
         }
     # Fallback: no ledger command succeeded (not approved, denied or never run).
     _update_turn(project, session, done=True)
@@ -119,6 +144,8 @@ def stop(inp, project):
             return None
     fields.update({"capture": "auto", "origin": "user", "kind": "decision"})
     rule = store.add_rule(project, fields)
+    with store.state_txn(project) as s:
+        s["last_fallback"] = store.now_iso()
     return {"systemMessage": 'Ledger saved from your words (%s): "%s". It is shown at every session '
                              'start until it is cleaned up.' % (rule["id"], rule["text"])}
 
