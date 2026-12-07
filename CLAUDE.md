@@ -64,10 +64,12 @@ Add a dated line here whenever we learn something that should change how we buil
 - 2026-12-04: Scoring is the six jobs on an unseen project under `try-plugin`, not before/after metrics on our own project.
 - 2026-12-07: Judges run on an isolated instance with nothing extra installed. Python 3 standard library only, written for Python 3.9 (no `match`, no `tomllib`, no 3.10+ typing syntax). If `python3` is missing, hooks print one clear message instead of failing silently. The README lists python3 as the only requirement.
 - 2026-12-07: Judges read the work log to see how Ankit thinks and steers the agent. SPEC.md is a draft from a separate planning chat: challenge it, and record design decisions and their reasons in the conversation, not as silent edits.
-- 2026-12-07: Use the organisers' practice repository for the demo video, not client work and not a new toy project.
+- 2026-12-07: Record the demo video on a repo Ankit owns, not on the organisers' practice repo or anything shared in Slack, and never on client work.
 - 2026-12-07: The repo can stay private until submission. Make it public before submitting so the judges can install from it.
 - 2026-12-07: Hook facts checked against the docs: a failed Bash command fires only `PostToolUseFailure` (first line of `error` is `Exit code N`); `hooks.json` needs a top-level `"hooks"` wrapper; `bin/` is on Claude's Bash PATH but `CLAUDE_PLUGIN_ROOT` is not set there; path-scoped rules load only on Read, Write or Edit of a matching file; a mid-session `CLAUDE.md` change reaches Claude only next session. SPEC.md lists these facts.
 - 2026-12-07: Capture must not depend on Claude choosing to act. Back the nudge with a code check (Stop hook, at most one block per turn), and fire only on strong cue patterns, never on bare "no", "actually" or "stop".
+- 2026-12-07: The final run has no auto-approve (organisers). Nothing may depend on a tool call being approved: the Stop hook saves the rule itself when no `ledger` command succeeded, and the success flag is set by the CLI, never by PreToolUse.
+- 2026-12-07: The redactor is strict on anything that looks like a token but never damages normal text. An `.env` value is hidden only if its name sounds secret or it looks like a token; "production" stays.
 - 2026-12-07: A wrong block on the person's machine is worse than a missed one. Import only lines with a backticked command or path, warn first, and every deny says what to do instead.
 - 2026-12-07: `./check` greps every repo file for secret-shaped strings, so tests build fake secrets by concatenation, never as literals.
 - 2026-12-07: Test with `/usr/bin/python3` (3.9.6 here). The default `python3` on this machine is 3.14 and would hide 3.10+ syntax.

@@ -122,6 +122,20 @@ class NamedValues(unittest.TestCase):
         ]:
             self.assertEqual(R.redact(text), text)
 
+    def test_prose_with_secret_word_and_colon_untouched(self):
+        for text in [
+            "The key: we always use pnpm here",
+            "Rule about auth: ask before editing src/auth/",
+            "Don't log the token: it ends up in Sentry",
+        ]:
+            self.assertEqual(R.redact(text), text)
+
+    def test_config_line_with_colon_redacted(self):
+        out = R.redact("  password: hunter")
+        self.assertNotIn("hunter", out)
+        out = R.redact("see token: tk_8f3a91 in the docs")
+        self.assertNotIn("tk_8f3a91", out)
+
 
 class EnvFiles(unittest.TestCase):
     def setUp(self):
@@ -130,10 +144,15 @@ class EnvFiles(unittest.TestCase):
         with open(os.path.join(self.dir, ".env"), "w") as f:
             f.write("# comment\n"
                     "NODE_ENV=development\n"
+                    "DEPLOY_TARGET=production\n"
                     "PORT=3000\n"
                     "DEBUG=true\n"
-                    "WEBHOOK_URL=plainwebhookvalue99\n"
+                    "APP_NAME=supercalifragilistic\n"
+                    "REGION=frankfurt\n"
+                    "API_BASE=https://api.example.com/v1\n"
+                    "WEBHOOK_ID=plainwebhookvalue99\n"
                     "export SESSION_SALT='quotedsalt77'\n"
+                    "DB_PASSWORD=hunter2!x\n"
                     "STRIPE_KEY=abc\n")
         os.mkdir(os.path.join(self.dir, "api"))
         with open(os.path.join(self.dir, "api", ".env.local"), "w") as f:
@@ -142,20 +161,26 @@ class EnvFiles(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_values_from_env_files_redacted(self):
+    def test_token_looking_env_values_redacted(self):
         r = R.Redactor(self.dir)
         out = r.text("hook posts to plainwebhookvalue99 with quotedsalt77 and nestedvalue55")
         for v in ("plainwebhookvalue99", "quotedsalt77", "nestedvalue55"):
             self.assertNotIn(v, out)
 
-    def test_short_value_with_secret_name_redacted(self):
+    def test_secret_named_env_value_redacted(self):
         r = R.Redactor(self.dir)
-        self.assertNotIn("abc", r.text("the key is abc."))
+        self.assertNotIn("hunter2!x", r.text("log in with hunter2!x first"))
 
-    def test_harmless_env_values_kept(self):
+    def test_normal_words_from_env_files_kept(self):
         r = R.Redactor(self.dir)
-        text = "run in development on port 3000 when debug is true"
-        self.assertEqual(r.text(text), text)
+        for text in [
+            "don't deploy to production",
+            "run in development on port 3000 when debug is true",
+            "the supercalifragilistic service runs in frankfurt",
+            "call https://api.example.com/v1 for the list",
+            "the abc of it",  # a 3-character value is too short to treat as a secret
+        ]:
+            self.assertEqual(r.text(text), text)
 
     def test_no_env_files_is_fine(self):
         with tempfile.TemporaryDirectory() as d:

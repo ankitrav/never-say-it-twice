@@ -99,6 +99,7 @@ Counters are not in `ledger.json`. They live in `state.json` under the rule id: 
   - `--replaces-line N`: copies the old line into `replaced_lines`, then rewrites that one line in place in `CLAUDE.md` (a minimal one-line diff). The rule becomes `site: inline`. (Job 5.)
 - `ledger learn --failed CMD --works CMD --why W` records a lesson from a failure. (Job 4.)
 - `ledger violation ID` counts a violation the user pointed out.
+- `ledger skip --why W` marks this turn's cue as handled when Claude judges it is not a rule.
 - `ledger check` runs every check, updates statuses, re-renders and prints a short report.
 - `ledger status`, `ledger list --path P`, `ledger forget ID`.
 
@@ -114,9 +115,18 @@ A nudge alone is easy for Claude to ignore, so a code check backs it up.
    - `we (decided|agreed|chose)`, `(let's|we'll) (use|stick with|go with)`
    - `leave .* alone`, `use \S+ instead( of)?`, `instead of \S+,? use`, `stop (using|doing|running|adding)`
    - `the reason (is|was)`, `that's why we`
-   On a hit, it injects the instruction to record the rule and lists the 3 most similar existing rules, then sets `state.turn = {"session": S, "cue": true, "ledger_ran": false, "blocked": false}`. Without a hit, it injects nothing.
-2. `PreToolUse` (Bash) sets `ledger_ran = true` when Claude runs a `ledger` command.
-3. `Stop`: if `cue` and not `ledger_ran` and not `blocked` and not `stop_hook_active`, it returns `{"decision": "block", "reason": "The user stated a rule or decision. Record it with `ledger add ...`, or say in one line why it isn't a rule."}` and sets `blocked = true`. **It blocks at most once per turn**, so it can never loop. A failed command in this turn with no `ledger learn` afterwards counts as a cue in the same way.
+   On a hit, it injects the instruction to record the rule and lists the 3 most similar existing rules, then sets `state.turn = {"session": S, "prompt": <redacted prompt>, "cue": true, "saved": false, "blocked": false}`. Without a hit, it injects nothing.
+2. The `ledger` CLI itself sets `saved = true` when `ledger add`, `ledger learn` or `ledger skip --why W` (Claude judged it not a rule) **succeeds**. This flag is not set in PreToolUse, because a call that the person never approves never runs.
+3. `Stop`, first time in the turn: if `cue` and not `saved` and not `blocked` and not `stop_hook_active`, it returns `{"decision": "block", "reason": "The user stated a rule or decision. Record it with `ledger add ...`, or run `ledger skip --why ...` if it isn't a rule."}` and sets `blocked = true`. **It blocks at most once per turn**, so it can never loop.
+4. **Fallback, without any tool call.** On the next Stop of the same turn (or on the first one when `stop_hook_active` is already true), if `saved` is still false, the Stop hook saves the rule itself from the user's prompt. This covers a `ledger` call that was never approved, was denied, or never happened. The final run has no auto-approve, so capture must not depend on a tool call being approved. The self-allow in PreToolUse stays, because it removes the prompt when it works.
+   - Text: the prompt sentences that matched a cue, verbatim after redaction.
+   - Why: the clause after `because`, `since`, `so that`, `as`, `otherwise` or `it'll`/`it will` in those sentences, else "not given".
+   - Until: an `until X (is) merged` clause becomes `branch_merged: X` when a branch named like X exists; other `until` clauses are kept as text.
+   - Scope: backticked paths and path-like tokens (`src/billing/`, `*.sql`) in those sentences.
+   - Who and when: as for `ledger add`. Also `origin: user`, `capture: auto`.
+   - Where it goes: `ledger.json` and the next SessionStart summary ("saved from your words; check the wording"), and PreToolUse injection when its scope matches. It is **not** rendered into `CLAUDE.md` or a rules file until Claude refines it with `ledger add --replaces ID`, because every `CLAUDE.md` change must be correct and minimal and a verbatim sentence may not be.
+   - The hook tells the person with a one-line `systemMessage`: "Ledger saved: <text>".
+   A failed command in this turn with no `ledger learn` afterwards counts as a cue in the same way. Its fallback saves the failed command and the error's first line as a lesson in the same unrendered `capture: auto` state.
 
 ## Hooks
 
@@ -125,10 +135,10 @@ A nudge alone is easy for Claude to ignore, so a code check backs it up.
 | `SessionStart` | Runs `ledger check` and the conservative import. Always injects a short usage note (2 lines: Ledger exists, `ledger add` / `ledger learn`), plus, only when there is something to say: rules retired since last session and why, stale instructions needing confirmation, newly imported rules. Max ~10 lines. | 1, 2 |
 | `UserPromptSubmit` | Strong cue patterns, as above. Also records whether the prompt asks to forget or remove a rule (for `ledger forget`). | 1, 5, 6 |
 | `PreToolUse` (Edit, Write, Read) | Injects active rules whose scope matches `tool_input.file_path`, **only the first time each rule applies in a session** (tracked in `state.json`), because the native `.claude/rules` load would otherwise repeat it. This mainly covers a `Write` to a new file, which may receive the native rule only after it is written. Then enforcement (below). Denies Claude's own Edit and Write on `.claude/ledger/**`. | 3, 6 |
-| `PreToolUse` (Bash) | Allows the plugin's own `ledger` commands so they never prompt, and sets `ledger_ran`. Denies `ledger forget` unless the user's latest prompt asked to forget or remove a rule. Matches `bash_regex` rules and failure lessons: enforcement below. | 4, 6 |
+| `PreToolUse` (Bash) | Allows the plugin's own `ledger` commands so they don't prompt where the hook's allow is honoured (nothing depends on it: see the Stop fallback). Denies `ledger forget` unless the user's latest prompt asked to forget or remove a rule. Matches `bash_regex` rules and failure lessons: enforcement below. | 4, 6 |
 | `PostToolUseFailure` (Bash) | Saves the failed command and the first 200 characters of its error (redacted) to `pending.json`. Injects: "When you find the command that works, record it with `ledger learn`." | 4 |
 | `PostToolUse` (Bash) | If a pending failure exists from this session and this successful command is the same kind (the same purpose word, such as test, build, lint, install or run, or the same script name), it injects a ready-made `ledger learn --failed ... --works ...` suggestion. If the same command fails in two sessions, it auto-creates a lesson. | 4 |
-| `Stop` | The capture check, as above: blocks at most once per turn. | 1, 4 |
+| `Stop` | The capture check, as above: blocks at most once per turn, then saves the rule itself if no `ledger` command succeeded. | 1, 4 |
 
 ### Enforcement (job 6)
 
@@ -159,12 +169,12 @@ Anything else is not imported, with no guessing. Imported rules are `origin: imp
 
 ## Redactor (hard gate, `redact.py`)
 
-Applies to every string before any write (`ledger.json`, `state.json`, `pending.json`, rendered files):
-- Known key formats: Anthropic or OpenAI style `sk-` keys, GitHub tokens, npm tokens, AWS `AKIA`/`ASIA` keys, Slack `xox` tokens, JWTs, `Bearer` tokens, private key blocks, and URLs with embedded credentials.
-- `NAME=value`, `NAME: value` and `"name": "value"` pairs, plus `--password value` style flags, where the name contains key, secret, token, passwd, password, pwd, auth or credential.
-- **Every value found in the project's `.env*` files**, matched verbatim. This catches secrets with no recognisable format. Values whose key looks secret are always redacted; other values are redacted when they are 6+ characters and not plainly harmless (digits only, true/false, common environment names).
+Applies to every string before any write (`ledger.json`, `state.json`, `pending.json`, rendered files). **Strict on anything that looks like a token; normal text is never damaged.** "don't deploy to production" stays as written.
+- Known key formats: Anthropic or OpenAI style `sk-` keys, GitHub tokens, npm tokens, AWS `AKIA`/`ASIA` keys, Slack `xox` tokens, Stripe and Google keys, JWTs, `Bearer` tokens, private key blocks, and URLs with embedded credentials.
+- `NAME=value` and `"name": "value"` pairs, plus `--password value` style flags, where the name contains key, secret, token, passwd, password, pwd, auth or credential. `NAME: value` with an unquoted value is redacted only on a config-style line (the name starts the line) or when the value looks like a token, so prose like "the key: we use pnpm" stays.
+- Values from the project's `.env*` files, matched as whole words. A value is hidden only if it **sounds** like a secret (its name contains one of the words above, and it is 6+ characters) or **looks** like a token (12+ characters, no spaces, letters mixed with digits). Normal words, numbers, true/false, plain URLs and paths stay.
 - Values of the current process's environment variables whose names look secret.
-- Long high-entropy strings (32+ characters with letters and digits, no slashes).
+- Long high-entropy strings (32+ characters with letters and digits). Commit hashes and UUIDs are redacted too; that is accepted.
 
 Replace with `[redacted]`. Unit tests cover each pattern. Test fixtures build fake secrets by concatenation, so no secret-shaped literal sits in the repo (`./check` scans for them). A test runs `ledger add` with a token in `--why` and asserts that it never reaches disk.
 
@@ -180,6 +190,7 @@ Each scenario creates a fresh temp git repo with a few files. It drives Claude h
 6. The same forbidden edit attempted twice: a warning the first time, then a deny that says what to do instead. Same for a backticked command imported from the person's `CLAUDE.md`.
 7. A secret in conversation never appears in any file the plugin writes.
 8. A plain "no, actually, stop" prompt triggers no capture and no Stop block.
+9. With the `ledger` tool call denied, a decision in passing is still saved by the Stop fallback and recalled in the next session.
 
 ## README must cover
 

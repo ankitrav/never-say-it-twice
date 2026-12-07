@@ -1,15 +1,17 @@
 """Secret redaction: the hard gate in front of every write Ledger makes.
 
-Anything Ledger keeps between sessions passes through here first. When in doubt
-it redacts: a mangled word in a rule is a small cost, a stored secret scores 0.
+Anything Ledger keeps between sessions passes through here first. It is strict on
+anything that looks like a token, and leaves normal words alone: "don't deploy to
+production" stays as written even when an .env file says DEPLOY_TARGET=production.
 
 Layers, applied in order:
 1. Known key formats (private key blocks, URLs with credentials, provider tokens,
    JWTs, Bearer tokens).
 2. Named values: NAME=value, NAME: value, "name": "value" and --password value,
    where the name looks secret.
-3. Every value found in the project's .env* files, and the values of secret-named
-   variables in the current process environment, matched as whole words.
+3. Values from the project's .env* files, and the values of secret-named variables
+   in the current process environment, matched as whole words. An .env value is
+   hidden only if its name sounds secret or the value looks like a token.
 4. Long high-entropy strings.
 
 Python 3.9 standard library only.
@@ -85,10 +87,27 @@ def _quote_like(val):
     return REDACTED
 
 
+_LINE_START = re.compile(r"^[ \t\-*]*(?:export[ \t]+)?$")
+_TOKENISH_CHARS = re.compile(r"[0-9_\-+/=.!@#$%^&*~]")
+
+
+def _at_line_start(m):
+    start = m.start()
+    line_begin = m.string.rfind("\n", 0, start) + 1
+    return bool(_LINE_START.match(m.string[line_begin:start]))
+
+
 def _pair_sub(m):
     val = m.group("val")
     if not is_secret_name(m.group("name")) or _is_redacted(val) or not val.strip("\"'"):
         return m.group(0)
+    quoted = val[0] in "\"'"
+    if not quoted and ":" in m.group("pre") and "=" not in m.group("pre"):
+        # "NAME: value" is also how prose reads ("the key: we use pnpm"). Treat it
+        # as a secret only on a config-style line or when the value looks like one.
+        tokenish = len(val) >= 6 and bool(_TOKENISH_CHARS.search(val))
+        if not (_at_line_start(m) or tokenish):
+            return m.group(0)
     return m.group("pre") + _quote_like(val)
 
 
@@ -139,14 +158,31 @@ _ENV_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.\-]*)\s*=\s*(.*
 _SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build"}
 
 
+_PLAIN_URL = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*://[^@\s]*$")
+
+
+def looks_like_token(value):
+    """A value that reads like a key or token, not like a word: long, no spaces,
+    letters mixed with digits. Plain URLs and paths are not tokens."""
+    if len(value) < 12 or any(c.isspace() for c in value):
+        return False
+    if _PLAIN_URL.match(value) or value.startswith(("/", "./", "~/")):
+        return False
+    return any(c.isalpha() for c in value) and any(c.isdigit() for c in value)
+
+
 def _worth_redacting(name, value):
+    """Hide an .env or environment value only if it sounds like a secret (its name
+    says so) or looks like a token. Normal words such as "production" stay."""
     if not value or value == REDACTED:
         return False
     if value.isdigit() or value.lower() in _HARMLESS:
         return False
+    if _PLAIN_URL.match(value) or value.startswith(("/", "./", "~/")):
+        return False
     if is_secret_name(name):
-        return len(value) >= 3
-    return len(value) >= 6
+        return len(value) >= 6
+    return looks_like_token(value)
 
 
 def _parse_env_value(raw):
