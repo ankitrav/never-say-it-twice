@@ -66,6 +66,11 @@ Add a dated line here whenever we learn something that should change how we buil
 - 2026-12-07: Judges read the work log to see how Ankit thinks and steers the agent. SPEC.md is a draft from a separate planning chat: challenge it, and record design decisions and their reasons in the conversation, not as silent edits.
 - 2026-12-07: Use the organisers' practice repository for the demo video, not client work and not a new toy project.
 - 2026-12-07: The repo can stay private until submission. Make it public before submitting so the judges can install from it.
+- 2026-12-07: Hook facts checked against the docs: a failed Bash command fires only `PostToolUseFailure` (first line of `error` is `Exit code N`); `hooks.json` needs a top-level `"hooks"` wrapper; `bin/` is on Claude's Bash PATH but `CLAUDE_PLUGIN_ROOT` is not set there; path-scoped rules load only on Read, Write or Edit of a matching file; a mid-session `CLAUDE.md` change reaches Claude only next session. SPEC.md lists these facts.
+- 2026-12-07: Capture must not depend on Claude choosing to act. Back the nudge with a code check (Stop hook, at most one block per turn), and fire only on strong cue patterns, never on bare "no", "actually" or "stop".
+- 2026-12-07: A wrong block on the person's machine is worse than a missed one. Import only lines with a backticked command or path, warn first, and every deny says what to do instead.
+- 2026-12-07: `./check` greps every repo file for secret-shaped strings, so tests build fake secrets by concatenation, never as literals.
+- 2026-12-07: Test with `/usr/bin/python3` (3.9.6 here). The default `python3` on this machine is 3.14 and would hide 3.10+ syntax.
 
 <work-log>
 <!-- DO NOT EDIT -->
