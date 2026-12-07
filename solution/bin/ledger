@@ -1,0 +1,9 @@
+#!/bin/sh
+# ledger: the CLI Claude runs through Bash. The plugin's bin/ is on Claude's PATH.
+root="$(cd "$(dirname "$0")/.." && pwd)"
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "ledger: python3 is not installed; Ledger needs Python 3.9 or newer." >&2
+  exit 1
+fi
+# -I: isolated mode, so a ledger/ folder or PYTHON* setting in the project can't shadow ours.
+exec python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from ledger.cli import main; sys.exit(main(sys.argv[2:]))' "$root" "$@"

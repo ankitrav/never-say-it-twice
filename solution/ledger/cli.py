@@ -1,0 +1,175 @@
+"""The `ledger` command Claude runs through Bash. See SPEC.md, "CLI".
+
+Exit codes: 0 done, 1 error, 2 usage, 3 similar rules found (nothing saved).
+Every success that records or dismisses a rule marks the turn handled, so the
+Stop hook's fallback knows it does not need to save anything itself.
+"""
+import argparse
+import sys
+
+from . import match, redact, render, store
+
+UNTIL_TYPES = ("branch_merged", "path_exists", "path_missing", "date")
+
+
+def parse_until(raw):
+    if not raw:
+        return None
+    t, sep, v = raw.partition(":")
+    if sep and t in UNTIL_TYPES and v:
+        return {"type": t, "value": v.strip()}
+    return {"type": "text", "value": raw}
+
+
+def _print(s):
+    print(redact.redact(s))
+
+
+def cmd_add(project, a):
+    data = store.load_ledger(project)
+    if a.replaces and not store.get_rule(project, a.replaces, data):
+        _print("ledger: no rule %s. Run `ledger list` to see ids." % a.replaces)
+        return 2
+    if not a.replaces and not a.new:
+        cands = [r for r in match.similar(a.text, store.active_rules(project, data))]
+        if cands:
+            _print("Not saved: similar rules exist. Replace the outdated one, or keep both:")
+            for r in cands:
+                _print("  %s: %s" % (r["id"], r["text"]))
+            _print("Run again with --replaces ID (update that rule) or --new (it is a different rule).")
+            return 3
+    enforce = None
+    if a.edit_glob or a.bash_regex or a.instead:
+        enforce = {"edit_glob": a.edit_glob, "bash_regex": a.bash_regex, "instead": a.instead}
+    rule = store.add_rule(project, {
+        "text": a.text.strip(),
+        "why": (a.why or "").strip(),
+        "who": a.who,
+        "kind": a.kind,
+        "scope": a.scope or [],
+        "until": parse_until(a.until),
+        "refs": a.refs or [],
+        "enforce": enforce,
+        "replaces": a.replaces,
+    })
+    changed = render.render(project)
+    store.mark_handled(project)
+    where = ", ".join(changed) if changed else "no file change needed"
+    msg = "Saved %s: %s" % (rule["id"], rule["text"])
+    if a.replaces:
+        msg += " (replaces %s)" % a.replaces
+    _print(msg + "\nWritten to: " + where)
+    return 0
+
+
+def cmd_skip(project, a):
+    store.mark_handled(project)
+    _print("Noted: not a rule (%s)." % (a.why or "no reason given"))
+    return 0
+
+
+def _describe(r):
+    bits = [r["id"], r.get("status", "active")]
+    if r.get("capture") == "auto":
+        bits.append("auto, not refined")
+    line = "%s [%s] %s" % (bits[0], ", ".join(bits[1:]), r.get("text", ""))
+    if r.get("why"):
+        line += " | why: " + r["why"]
+    line += " | %s, %s" % (r.get("who", ""), store.short_date(r.get("when")))
+    if r.get("scope"):
+        line += " | scope: " + ", ".join(r["scope"])
+    u = render.until_text(r.get("until"))
+    if u:
+        line += " | until: " + u
+    return line
+
+
+def cmd_list(project, a):
+    data = store.load_ledger(project)
+    rules = data["rules"] if a.all else store.active_rules(project, data)
+    if not rules:
+        _print("No rules recorded yet.")
+    for r in rules:
+        _print(_describe(r))
+    return 0
+
+
+def cmd_render(project, a):
+    changed = render.render(project)
+    _print("Changed: " + ", ".join(changed) if changed else "Up to date.")
+    return 0
+
+
+def cmd_forget(project, a):
+    with store.locked(project):
+        data = store.load_ledger(project)
+        r = store.get_rule(project, a.id, data)
+        if not r:
+            _print("ledger: no rule %s." % a.id)
+            return 2
+        r["status"] = "retired"
+        r["status_reason"] = "forgotten at the user's request" + (": " + a.why if a.why else "")
+        r.setdefault("history", []).append({"when": store.now_iso(), "change": "retired", "why": r["status_reason"]})
+        store.save_ledger(project, data)
+    render.render(project)
+    store.mark_handled(project)
+    _print("Retired %s." % a.id)
+    return 0
+
+
+def build_parser():
+    p = argparse.ArgumentParser(prog="ledger", description="Ledger: the project's memory of agreed rules.")
+    sub = p.add_subparsers(dest="cmd")
+
+    add = sub.add_parser("add", help="record a rule, decision or convention the user stated")
+    add.add_argument("--text", required=True, help="the rule, one short sentence")
+    add.add_argument("--why", help="the reason the user gave")
+    add.add_argument("--who", help="who decided it, if the user named someone (default: git user)")
+    add.add_argument("--scope", action="append", help="glob of paths it applies to (repeatable)")
+    add.add_argument("--until", help="end condition: branch_merged:NAME, path_exists:P, path_missing:P, date:YYYY-MM-DD, or free text")
+    add.add_argument("--refs", action="append", help="path or command the rule depends on (repeatable)")
+    add.add_argument("--edit-glob", help="block edits to these paths when the rule is broken again")
+    add.add_argument("--bash-regex", help="block commands matching this regex when the rule is broken again")
+    add.add_argument("--instead", help="what to do instead, shown when an action is blocked")
+    add.add_argument("--kind", default="decision", choices=["decision", "convention", "lesson"])
+    g = add.add_mutually_exclusive_group()
+    g.add_argument("--replaces", metavar="ID", help="this rule updates rule ID")
+    g.add_argument("--new", action="store_true", help="save even though similar rules exist")
+
+    skip = sub.add_parser("skip", help="the user's words were not a rule: mark this turn handled")
+    skip.add_argument("--why", help="one line on why it is not a rule")
+
+    ls = sub.add_parser("list", help="show active rules")
+    ls.add_argument("--all", action="store_true", help="include retired and superseded rules")
+    sub.add_parser("status", help="same as list")
+    sub.add_parser("render", help="rewrite CLAUDE.md's block and rules files from ledger.json")
+
+    fg = sub.add_parser("forget", help="retire a rule (only when the user asks)")
+    fg.add_argument("id")
+    fg.add_argument("--why")
+    return p
+
+
+def main(argv=None):
+    parser = build_parser()
+    a = parser.parse_args(argv)
+    if not a.cmd:
+        parser.print_help()
+        return 2
+    project = store.find_project_dir()
+    if a.cmd == "status":
+        a.all = False
+    handler = {
+        "add": cmd_add, "skip": cmd_skip, "list": cmd_list, "status": cmd_list,
+        "render": cmd_render, "forget": cmd_forget,
+    }[a.cmd]
+    try:
+        return handler(project, a)
+    except Exception as e:  # never a traceback for Claude to chase
+        store.log_error(project, "cli " + a.cmd, e)
+        _print("ledger: error: %s" % e)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
