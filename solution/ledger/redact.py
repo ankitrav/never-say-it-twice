@@ -147,6 +147,16 @@ def _entropy_sub(m):
     return REDACTED if _looks_random(s) else s
 
 
+_SHORT_TOKEN = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z0-9_\-+=!@#$%^&*~]{8,}(?![A-Za-z0-9_])")
+
+
+def _short_token_sub(m):
+    s = m.group(0)
+    if any(c.isalpha() for c in s) and any(c.isdigit() for c in s):
+        return REDACTED
+    return s
+
+
 # --- 3. Known values (.env files, process environment) -----------------------
 
 _HARMLESS = {
@@ -189,7 +199,7 @@ def _parse_env_value(raw):
     raw = raw.strip()
     if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
         return raw[1:-1]
-    return re.split(r"\s+#", raw, 1)[0].strip()
+    return re.split(r"\s+#", raw, maxsplit=1)[0].strip()
 
 
 def _env_files(project_dir):
@@ -228,9 +238,15 @@ def env_file_values(project_dir):
             m = _ENV_LINE.match(line)
             if not m:
                 continue
-            name, value = m.group(1), _parse_env_value(m.group(2))
-            if _worth_redacting(name, value):
-                values.add(value)
+            try:
+                name, value = m.group(1), _parse_env_value(m.group(2))
+                if _worth_redacting(name, value):
+                    values.add(value)
+            except Exception:
+                # Fail closed: if a line can't be judged, hide its raw value.
+                raw = m.group(2).strip().strip("\"'")
+                if len(raw) >= 4:
+                    values.add(raw)
     return values
 
 
@@ -257,16 +273,23 @@ class Redactor(object):
     """Redacts text for one project. Reads .env* values and the environment once."""
 
     def __init__(self, project_dir=None):
+        # Fail closed: if the known values can't be loaded, hide every token-like
+        # string instead (strict mode), never fewer.
+        self.strict = False
         values = set()
         try:
             values |= env_file_values(project_dir)
         except Exception:
-            pass
+            self.strict = True
         try:
             values |= process_env_values()
         except Exception:
-            pass
-        self._values = _values_regex(values)
+            self.strict = True
+        try:
+            self._values = _values_regex(values)
+        except Exception:
+            self._values = None
+            self.strict = True
 
     def text(self, s):
         if not isinstance(s, str) or not s:
@@ -281,6 +304,8 @@ class Redactor(object):
         s = _PAIR.sub(_pair_sub, s)
         s = _FLAG.sub(_flag_sub, s)
         s = _LONG.sub(_entropy_sub, s)
+        if self.strict:
+            s = _SHORT_TOKEN.sub(_short_token_sub, s)
         return s
 
     def obj(self, o, _key=None):

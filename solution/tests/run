@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Runs the unit tests on the system Python 3.9 (what judges may have) and, if present,
+# on a newer python3 with warnings as errors (catches deprecations that 3.9 hides).
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+/usr/bin/python3 -m unittest discover -s "$here" "$@"
+if command -v python3 >/dev/null && [ "$(command -v python3)" != /usr/bin/python3 ]; then
+  python3 -W error -m unittest discover -s "$here" "$@"
+fi

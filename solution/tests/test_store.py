@@ -3,7 +3,7 @@ import os
 import time
 import unittest
 
-from helpers import FAKE_TOKEN, ScratchRepo
+from helpers import FAKE_TOKEN, ScratchRepo, git
 
 from ledger import store
 
@@ -50,7 +50,7 @@ class StoreTest(unittest.TestCase):
         ignore = self.repo.read(".claude/ledger/.gitignore")
         self.assertIn("state.json", ignore)
         self.assertIn("pending.json", ignore)
-        out = os.popen("cd '%s' && git status --porcelain --untracked-files=all" % self.p).read()
+        out = git(self.p, "status", "--porcelain", "--untracked-files=all")
         self.assertNotIn("state.json", out)
 
     def test_corrupt_ledger_is_kept_aside_not_lost(self):

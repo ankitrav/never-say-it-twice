@@ -72,7 +72,7 @@ Add a dated line here whenever we learn something that should change how we buil
 - 2026-12-07: The redactor is strict on anything that looks like a token but never damages normal text. An `.env` value is hidden only if its name sounds secret or it looks like a token; "production" stays.
 - 2026-12-07: A wrong block on the person's machine is worse than a missed one. Import only lines with a backticked command or path, warn first, and every deny says what to do instead.
 - 2026-12-07: `./check` greps every repo file for secret-shaped strings, so tests build fake secrets by concatenation, never as literals.
-- 2026-12-07: Test with `/usr/bin/python3` (3.9.6 here). The default `python3` on this machine is 3.14 and would hide 3.10+ syntax.
+- 2026-12-07: Run `solution/tests/run`: it tests on `/usr/bin/python3` (3.9.6, hides no 3.10+ syntax) and on the newer `python3` with warnings as errors. A deprecation warning swallowed by a broad `except` made the redactor silently skip every `.env` value, so the redactor fails closed (strict mode) when anything goes wrong.
 
 <work-log>
 <!-- DO NOT EDIT -->

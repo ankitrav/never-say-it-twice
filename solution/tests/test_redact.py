@@ -182,6 +182,23 @@ class EnvFiles(unittest.TestCase):
         ]:
             self.assertEqual(r.text(text), text)
 
+    def test_fails_closed_when_env_loading_breaks(self):
+        original = R.env_file_values
+
+        def broken(_dir):
+            raise RuntimeError("simulated")
+
+        R.env_file_values = broken
+        try:
+            r = R.Redactor(self.dir)
+            self.assertTrue(r.strict)
+            out = r.text("hook posts to plainwebhookvalue99 and hunter2x9")
+            self.assertNotIn("plainwebhookvalue99", out)
+            self.assertNotIn("hunter2x9", out)
+            self.assertEqual(r.text("don't deploy to production"), "don't deploy to production")
+        finally:
+            R.env_file_values = original
+
     def test_no_env_files_is_fine(self):
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(R.Redactor(d).text("plain text"), "plain text")
