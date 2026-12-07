@@ -45,13 +45,16 @@ class StoreTest(unittest.TestCase):
         store.add_rule(self.p, {"text": "the payment secret is " + secret})
         self.assertNotIn(secret, self.repo.all_written_text())
 
-    def test_state_is_gitignored(self):
-        store.save_state(self.p, {"x": 1})
-        ignore = self.repo.read(".claude/ledger/.gitignore")
-        self.assertIn("state.json", ignore)
-        self.assertIn("pending.json", ignore)
+    def test_volatile_files_are_gitignored(self):
+        store.add_rule(self.p, {"text": "a rule"})          # ledger.json + ledger.lock
+        store.save_state(self.p, {"x": 1})                 # state.json
+        store.log_error(self.p, "test", ValueError("boom"))  # errors.log
+        self.repo.write(".claude/ledger/pending.json", "[]")
+        self.repo.write(".claude/ledger/ledger.json.bad-20261207T000000Z", "{")
+        self.assertTrue(self.repo.exists(".claude/ledger/errors.log"))
         out = git(self.p, "status", "--porcelain", "--untracked-files=all")
-        self.assertNotIn("state.json", out)
+        visible = sorted(line[3:] for line in out.splitlines())
+        self.assertEqual(visible, [".claude/ledger/.gitignore", ".claude/ledger/ledger.json"])
 
     def test_corrupt_ledger_is_kept_aside_not_lost(self):
         os.makedirs(os.path.join(self.p, ".claude", "ledger"))

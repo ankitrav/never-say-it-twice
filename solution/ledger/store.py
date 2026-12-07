@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from . import redact
 
 LEDGER_DIR = os.path.join(".claude", "ledger")
-GITIGNORE = "# Written by the Ledger plugin: volatile files stay out of git.\nstate.json\npending.json\nerrors.log\n*.lock\n*.tmp\n"
+GITIGNORE = "# Written by the Ledger plugin: volatile files stay out of git.\nstate.json\npending.json\nerrors.log\n*.lock\n*.tmp\n*.bad-*\n"
 
 
 def now_iso():
@@ -55,7 +55,13 @@ def _ensure_dir(project):
     if not os.path.isdir(d):
         os.makedirs(d)
     gi = os.path.join(d, ".gitignore")
-    if not os.path.exists(gi):
+    try:
+        with open(gi, encoding="utf-8") as f:
+            current = f.read()
+    except OSError:
+        current = None
+    # Ours to keep current; a file someone else wrote there is left alone.
+    if current is None or (current != GITIGNORE and current.startswith("# Written by the Ledger plugin")):
         _atomic_write(gi, GITIGNORE)
     return d
 

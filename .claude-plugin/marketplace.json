@@ -3,9 +3,9 @@
   "owner": { "name": "Ankit Rav" },
   "plugins": [
     {
-      "name": "never-say-it-twice",
+      "name": "ledger",
       "source": "./solution",
-      "description": "My entry for the Never say it twice challenge."
+      "description": "Ledger: remembers what was agreed and why, retires rules when they stop applying, and blocks rules that keep being broken."
     }
   ]
 }
