@@ -1,5 +1,6 @@
 {
   "name": "never-say-it-twice",
   "version": "0.1.0",
-  "description": "My entry for the Never say it twice challenge."
+  "description": "Ledger: remembers what was agreed and why, retires rules when they stop applying, and blocks rules that keep being broken.",
+  "author": { "name": "Ankit Rav" }
 }
