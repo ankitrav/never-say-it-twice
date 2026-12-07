@@ -1,0 +1,121 @@
+import unittest
+
+from helpers import ScratchRepo, git
+
+from ledger import match
+
+
+class Cues(unittest.TestCase):
+    POSITIVE = [
+        "don't touch src/billing until the redesign is merged, it'll conflict",
+        "From now on use pnpm",
+        "We decided to keep Postgres because of JSONB",
+        "Never commit directly to main",
+        "Always run make lint before pushing",
+        "please leave the legacy folder alone",
+        "use pnpm instead of npm",
+        "Remember that the staging DB resets nightly",
+        "stop using moment.js, we moved to date-fns",
+        "Do not edit the generated files in api/gen/",
+        "Going forward, ask before adding a dependency",
+    ]
+    NEGATIVE = [
+        "no, actually, stop",
+        "No. Actually that's wrong, stop and look at the test output",
+        "can you fix the failing test?",
+        "why did that break? because of the import?",
+        "don't worry about it",
+        "Don't you think this is slow?",
+        "never mind",
+        "stop",
+        "always",
+    ]
+
+    def test_strong_cues_fire(self):
+        for p in self.POSITIVE:
+            self.assertTrue(match.cue_sentences(p), p)
+
+    def test_weak_words_do_not_fire(self):
+        for p in self.NEGATIVE:
+            self.assertEqual(match.cue_sentences(p), [], p)
+
+    def test_only_cue_sentences_returned(self):
+        p = "Thanks, looks good. From now on, use pnpm. Can you run the build?"
+        self.assertEqual(match.cue_sentences(p), ["From now on, use pnpm."])
+
+
+class Extract(unittest.TestCase):
+    def setUp(self):
+        self.repo = ScratchRepo({"src/billing/charge.py": "x = 1\n", "config/prod.yml": "a: 1\n"})
+
+    def tearDown(self):
+        self.repo.cleanup()
+
+    def test_decision_in_passing_with_branch(self):
+        git(self.repo.dir, "branch", "redesign")
+        f = match.extract_rule(
+            "ok thanks. don't touch src/billing until the redesign is merged, it'll conflict",
+            self.repo.dir)
+        self.assertEqual(f["text"], "don't touch src/billing until the redesign is merged, it'll conflict")
+        self.assertEqual(f["why"], "it'll conflict")
+        self.assertEqual(f["until"], {"type": "branch_merged", "value": "redesign"})
+        self.assertEqual(f["scope"], ["src/billing/**"])
+
+    def test_until_without_branch_kept_as_text(self):
+        f = match.extract_rule("don't touch src/billing until the redesign is merged", self.repo.dir)
+        self.assertEqual(f["until"], {"type": "text", "value": "the redesign is merged"})
+        self.assertEqual(f["why"], "")
+
+    def test_branch_matched_by_words(self):
+        git(self.repo.dir, "branch", "feature/auth-redesign")
+        f = match.extract_rule("never edit src/billing until the auth redesign is merged", self.repo.dir)
+        self.assertEqual(f["until"], {"type": "branch_merged", "value": "feature/auth-redesign"})
+
+    def test_why_from_next_sentence(self):
+        f = match.extract_rule(
+            "Use pnpm instead of npm. The lockfile is pnpm-lock.yaml, so npm breaks it.", self.repo.dir)
+        self.assertEqual(f["text"], "Use pnpm instead of npm.")
+        self.assertEqual(f["why"], "The lockfile is pnpm-lock.yaml, so npm breaks it.")
+
+    def test_why_because_clause(self):
+        f = match.extract_rule("We decided to keep Postgres because of JSONB support.", self.repo.dir)
+        self.assertEqual(f["why"], "because of JSONB support")
+
+    def test_backticked_file_scope(self):
+        f = match.extract_rule("never edit `config/prod.yml` by hand", self.repo.dir)
+        self.assertEqual(f["scope"], ["config/prod.yml"])
+
+    def test_extension_glob_scope(self):
+        f = match.extract_rule("always run the formatter on *.sql files", self.repo.dir)
+        self.assertEqual(f["scope"], ["**/*.sql"])
+
+    def test_no_scope_for_words_with_slash(self):
+        f = match.extract_rule("from now on, use tabs and/or spaces consistently", self.repo.dir)
+        self.assertEqual(f["scope"], [])
+
+    def test_iso_date_until(self):
+        f = match.extract_rule("don't deploy on Fridays until 2026-12-20", self.repo.dir)
+        self.assertEqual(f["until"], {"type": "date", "value": "2026-12-20"})
+
+    def test_no_cue_returns_none(self):
+        self.assertIsNone(match.extract_rule("can you fix the test?", self.repo.dir))
+
+
+class Similar(unittest.TestCase):
+    def test_similar_ranks_overlap(self):
+        rules = [
+            {"id": "r1", "text": "Use pnpm, not npm", "status": "active"},
+            {"id": "r2", "text": "Run make test before pushing", "status": "active"},
+            {"id": "r3", "text": "Never edit api/gen", "status": "active"},
+        ]
+        out = match.similar("we use pnpm now instead of npm", rules, limit=2)
+        self.assertEqual(out[0]["id"], "r1")
+        self.assertLessEqual(len(out), 2)
+
+    def test_similar_ignores_unrelated(self):
+        rules = [{"id": "r1", "text": "Use pnpm, not npm", "status": "active"}]
+        self.assertEqual(match.similar("the billing page needs a new colour", rules), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
