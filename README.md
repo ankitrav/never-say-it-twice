@@ -125,12 +125,12 @@ ledger show [--all] [ID]     ledger list [--all]          ledger render         
 ## Tests
 
 ```
-solution/tests/run                              # 220 unit and hook tests, on Python 3.9 and a newer python3
+solution/tests/run                              # 225 unit and hook tests, on Python 3.9 and a newer python3
 solution/tests/scenarios/run [normal|denied]    # all scenarios through real Claude, the way try-plugin runs it
 solution/tests/scenarios/job3.sh denied         # or one scenario on its own
 ```
 
-**Results:** 8 scenarios, all checks pass through real Claude, normal and denied modes, on 8 December 2026, 8:31 PM IST, on the final code. 220 unit and hook tests pass on Python 3.9.6 and 3.14.
+**Results:** 8 scenarios, all checks pass through real Claude, normal and denied modes, on 8 December 2026, 8:31 PM IST, on the final code. 225 unit and hook tests pass on Python 3.9.6 and 3.14.
 
 The scenarios cover each of the six jobs, plus secrets (pasted, from `.env`, printed in an error) and weak words (everyday wording must save nothing and block nothing). Each runs a few fresh `claude -p` sessions on a scratch repo with prompts a person would type, then prints PASS, PARTIAL or FAIL per check. `denied` mode denies the `ledger` command, so the fallbacks must do the work.
 

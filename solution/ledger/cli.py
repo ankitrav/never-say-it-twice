@@ -10,7 +10,7 @@ import os
 import re
 import sys
 
-from . import checks, gitinfo, match, redact, render, store
+from . import checks, gitinfo, imports, match, redact, render, store
 
 UNTIL_TYPES = ("branch_merged", "path_exists", "path_missing", "date")
 
@@ -29,6 +29,14 @@ def parse_until(raw, project=None):
 
 def _print(s):
     print(redact.redact(s))
+
+
+def _enforce(project, a, text, until):
+    """The flags Claude gave, or else the pattern the Stop fallback would derive from the
+    wording (so "never edit vendor/" guards vendor/** even when Claude forgets --edit-glob)."""
+    if a.edit_glob or a.bash_regex or a.instead:
+        return {"edit_glob": a.edit_glob, "bash_regex": a.bash_regex, "instead": a.instead}
+    return imports.enforce_from_words(text, a.scope or match.extract_scope(text, project), until)
 
 
 def cmd_add(project, a):
@@ -51,9 +59,7 @@ def cmd_add(project, a):
             _print("Run again with --replaces ID (update that rule), --replaces-line N (rewrite that "
                    "CLAUDE.md line in place), or --new (it is a different rule).")
             return 3
-    enforce = None
-    if a.edit_glob or a.bash_regex or a.instead:
-        enforce = {"edit_glob": a.edit_glob, "bash_regex": a.bash_regex, "instead": a.instead}
+    enforce = _enforce(project, a, a.text, parse_until(a.until, project))
     moment = triggers = None
     if a.when:
         from . import scope
@@ -125,9 +131,7 @@ def _add_replacing_line(project, a):
               "when": now, "until": parse_until(a.until, project)}
     red = redact.Redactor(project)
     new_line = red.text(render.rule_line(dict(fields, id=""), marker=marker or "", with_id=False))
-    enforce = None
-    if a.edit_glob or a.bash_regex or a.instead:
-        enforce = {"edit_glob": a.edit_glob, "bash_regex": a.bash_regex, "instead": a.instead}
+    enforce = _enforce(project, a, fields["text"], fields["until"])
     rule = store.add_rule(project, dict(fields, kind=a.kind, scope=a.scope or [], refs=a.refs or [],
                                         enforce=enforce, site="inline",
                                         replaced_lines=[{"file": rel, "line": n, "text": old, "when": now}],
