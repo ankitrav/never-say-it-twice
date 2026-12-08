@@ -60,6 +60,28 @@ _PAIR = re.compile(
     r"(?P<pre>(?P<q>[\"']?)(?P<name>[A-Za-z_][A-Za-z0-9_.\-]*)(?P=q)[ \t]*[:=][ \t]*)"
     r"(?P<val>\"[^\"\n]*\"|'[^'\n]*'|[^\s\"',;]+)"
 )
+# A secret stated in prose: "the password for staging is hunter2", "our api key is Zx81-qq".
+# The value is hidden only if it looks like one (a digit or a symbol in it, or 12+ characters),
+# so "the token is expired" and "the password is stored in 1Password" stay as they are.
+_PROSE = re.compile(
+    r"(?i)(?P<pre>\b(?:password|passwd|passphrase|pass ?code|secret|token|api[ _-]?key|access[ _-]?key|"
+    r"private[ _-]?key|credentials?)"
+    r"(?:\s+(?:for|of|on|to)\s+(?:the\s+)?[\w.-]+(?:\s+[\w.-]+)?)?"
+    r"(?:'s\s+|\s*[:=]\s+|\s+(?:is|was)(?:\s+set\s+to)?\s+|\s+)[\"'`]?)"
+    r"(?P<val>[^\s\"'`,;]+)")
+
+
+def _prose_sub(m):
+    val = m.group("val")
+    core = val.rstrip(".,;:!?)")
+    if not core:
+        return m.group(0)
+    looks = (any(c.isdigit() for c in core) or any(not c.isalnum() for c in core) or len(core) >= 12)
+    if not looks:
+        return m.group(0)
+    return m.group("pre") + REDACTED + val[len(core):]
+
+
 _FLAG = re.compile(
     r"(?i)(--?(?:[a-z0-9]+-)*(?:password|passwd|pass|token|secret|api-key|apikey|auth)(?:=|[ \t]+))"
     r"(?!-)(\"[^\"\n]*\"|'[^'\n]*'|\S+)"
@@ -302,6 +324,7 @@ class Redactor(object):
         for pattern in _TOKENS:
             s = pattern.sub(REDACTED, s)
         s = _PAIR.sub(_pair_sub, s)
+        s = _PROSE.sub(_prose_sub, s)
         s = _FLAG.sub(_flag_sub, s)
         s = _LONG.sub(_entropy_sub, s)
         if self.strict:

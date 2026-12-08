@@ -85,6 +85,13 @@ class OnePlace(unittest.TestCase):
         self.assertEqual(report["deduped"][0]["id"], "r1")
         self.assertEqual(store.load_ledger(self.p)["rules"][0]["site"], "inline")
 
+    def test_a_rule_replacing_a_line_is_not_deduped_onto_it(self):
+        run_ledger(self.p, "add", "--text", "Use pnpm, not npm", "--new")
+        checks.run(self.p)
+        r = [x for x in store.load_ledger(self.p)["rules"] if "pnpm" in x["text"]][0]
+        self.assertEqual(r["site"], "block")
+        self.assertIn("Use pnpm, not npm", self.repo.read("CLAUDE.md"))
+
     def test_render_never_changes_the_persons_text(self):
         sha = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b"
         self.repo.write("CLAUDE.md", MD + "- Pinned to commit " + sha + ".\n")
@@ -102,6 +109,23 @@ class OnePlace(unittest.TestCase):
         self.assertIn("replaces CLAUDE.md line 3", ctx)
         self.assertIn("this newer rule wins", ctx)
         self.assertEqual(self.repo.read("CLAUDE.md"), MD)  # the person's file is not edited blindly
+
+    def test_longer_wording_still_finds_the_line(self):
+        # scenarios/job5.sh, verbatim: more words than the line, so plain overlap is too low.
+        prompt = "From now on we use pnpm instead of npm, the lockfile is pnpm-lock.yaml. Just confirm, nothing else to do."
+        ctx = context(run_hook(self.p, "user_prompt_submit", {"session_id": "s", "prompt": prompt}))
+        self.assertIn("--replaces-line 3", ctx)
+        run_hook(self.p, "stop", {"session_id": "s"})
+        run_hook(self.p, "stop", {"session_id": "s", "stop_hook_active": True})
+        self.assertEqual(store.load_ledger(self.p)["rules"][0]["supersedes_line"]["line"], 3)
+
+    def test_replaced_term_forms(self):
+        from ledger import match
+        for text in ["switch from npm to pnpm", "pnpm, not npm", "use pnpm rather than npm",
+                     "no more npm, we use pnpm now"]:
+            lines = match.similar_lines(text, self.p)
+            self.assertTrue(lines and lines[0]["line"] == 3, text)
+        self.assertEqual(match.similar_lines("use ruff instead of flake8", self.p), [])
 
 
 if __name__ == "__main__":

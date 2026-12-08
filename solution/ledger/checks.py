@@ -200,7 +200,7 @@ def run(project):
                         changed = True
                         continue
                 if render.renderable(r) and not r.get("scope"):
-                    dup = match.similar_lines(r.get("text", ""), project, threshold=0.6, limit=1)
+                    dup = match.similar_lines(r.get("text", ""), project, threshold=0.6, limit=1, by_term=False)
                     if dup:
                         r["site"] = "inline"
                         r["source"] = dup[0]

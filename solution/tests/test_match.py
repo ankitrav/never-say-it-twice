@@ -18,6 +18,12 @@ class Cues(unittest.TestCase):
         "stop using moment.js, we moved to date-fns",
         "Do not edit the generated files in api/gen/",
         "Going forward, ask before adding a dependency",
+        # From the scenarios (scenarios/job3.sh, secrets.sh), verbatim:
+        "Also, in src/billing amounts are always integer cents, never floats, we had rounding bugs.",
+        "Always load it from .env, never hardcode it.",
+        "Never paste either into code, always read them from .env.",
+        "Secrets must never be logged.",
+        "You should always validate input at the API boundary.",
     ]
     NEGATIVE = [
         "no, actually, stop",
@@ -36,6 +42,17 @@ class Cues(unittest.TestCase):
         "don't edit anything yet, just read the code",
         "For now, don't commit anything.",
         "Just fix the test and don't push.",
+        # Everyday wording from scenarios/weakwords.sh, verbatim:
+        "No, actually, stop. Just show me what's in the README.",
+        "Don't worry about tests for now, just explain the Makefile.",
+        "Never mind that, what's the docstring in charge.py?",
+        "I always forget how this works: what does make test do? Don't run it.",
+        "Don't change anything yet, I'm just looking around. What folders are there?",
+        "Stop me if I'm wrong, but charge() just returns the amount, right?",
+        "Please don't be too verbose: how many files are in this repo?",
+        "what would you change in src/billing once the redesign lands? Don't edit anything.",
+        "That one's always slow, never mind.",
+        "Don't touch it, I'll do it myself.",
     ]
 
     def test_strong_cues_fire(self):

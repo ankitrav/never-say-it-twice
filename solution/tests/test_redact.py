@@ -130,6 +130,36 @@ class NamedValues(unittest.TestCase):
         ]:
             self.assertEqual(R.redact(text), text)
 
+    def test_secret_stated_in_prose_redacted(self):
+        # Found by scenarios/secrets.sh: a pasted password that is not token-shaped.
+        pw = "pw" + "a1b2c3d4e5" + "Q"
+        for text, value in [
+            ("FYI the staging db password is %s and the CI token is short." % pw, pw),
+            ("the password for staging is hunter2", "hunter2"),
+            ("our api key is Zx81-qq", "Zx81-qq"),
+            ("db passwd was 'Tr0ub4dor&3'", "Tr0ub4dor&3"),
+            ("the secret is set to s3cr3tvalue", "s3cr3tvalue"),
+            ("deploy token: dt0a9f", "dt0a9f"),
+            ("my password's swordfish42!", "swordfish42"),
+            # scenarios/secrets.sh: a token printed in a failing command's error output.
+            ("auth failed for token dt" + "0a1b2c3d4e5f60718293a4b5", "dt0a1b2c3d4e5f60718293a4b5"),
+            ("invalid api key Zx81qq9 rejected", "Zx81qq9"),
+        ]:
+            self.assertNotIn(value, R.redact(text), text)
+
+    def test_prose_about_secrets_without_a_value_untouched(self):
+        for text in [
+            "the token is expired, ask Sam for a new one",
+            "the password is stored in 1Password, never paste it",
+            "The API key is required for the tests.",
+            "the secret is in .env",
+            "Your password is too short.",
+            "the token in .env expired yesterday",
+            "rotate the secret every 90 days",
+            "password reset emails go through Postmark",
+        ]:
+            self.assertEqual(R.redact(text), text)
+
     def test_config_line_with_colon_redacted(self):
         out = R.redact("  password: hunter")
         self.assertNotIn("hunter", out)

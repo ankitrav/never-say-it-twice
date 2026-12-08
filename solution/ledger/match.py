@@ -17,9 +17,14 @@ CUES = [re.compile(p, _FLAGS) for p in [
     r"\bgoing forward\b",
     r"\bin (?:the )?future\b",
     r"\bremember (?:that|to)\b",
+    # "don't run it" / "don't touch anything" are about this reply, not a rule.
     r"\b(?:don't|dont|do not|never)\s+(?:ever\s+)?(?:use|run|edit|touch|change|modify|commit|push|add|"
-    r"call|import|delete|remove|deploy|install|merge|rename|move|upgrade|bump)\b",
-    r"\balways\s+(?:use|run|ask|check|add|write|test|call|keep|put|commit)\b",
+    r"call|import|delete|remove|deploy|install|merge|rename|move|upgrade|bump|paste|hardcode|hard-code|"
+    r"log|print|store|expose|skip|bypass|disable)\b(?!\s+(?:it|that|this|them|anything|everything|yet|now|me)\b)",
+    r"\balways\s+(?:use|run|ask|check|add|write|test|call|keep|put|commit|load|read|validate|pin|tag|"
+    r"wrap|format|lint|update|document|back)\b",
+    r"\b(?:must|should)\s+(?:always|never)\b",
+    r"\b(?:is|are)\s+always\b[^.?!]*\bnever\b(?!\s+mind)",
     r"\buntil\b.*\b(?:merged|done|released|shipped|finished|over|lands|landed|deleted|removed|gone|exists)\b",
     r"\buntil\s+\d{4}-\d{2}-\d{2}\b",
     r"\bwe(?:'ve)?\s+(?:decided|agreed|chose)\b",
@@ -322,9 +327,44 @@ def person_lines(project):
     return out
 
 
-def similar_lines(text, project, threshold=0.3, limit=3):
-    """The person's CLAUDE.md lines that say something close to text, best first."""
+_TERM = r"`?([\w@./+-]+)`?"
+_REPLACED = [  # (regex, group of the new term, group of the old term)
+    (re.compile(r"\b(?:use\s+)?" + _TERM + r"\s+(?:instead of|rather than)\s+" + _TERM, re.I), 1, 2),
+    (re.compile(_TERM + r",?\s+not\s+" + _TERM + r"\b", re.I), 1, 2),
+    (re.compile(r"\b(?:switch(?:ed|ing)?|mov(?:e|ed|ing)|migrat(?:e|ed|ing))\s+from\s+" + _TERM + r"\s+to\s+" + _TERM, re.I), 2, 1),
+    (re.compile(r"\bno more\s+" + _TERM + r"\b[^.]*?\b(?:use|using)\s+" + _TERM, re.I), 2, 1),
+]
+_NOT_TERMS = {"a", "an", "the", "it", "this", "that", "them", "we", "us", "just", "and", "or", "use", "so"}
+
+
+def replaced_terms(text):
+    """(new, old) pairs in "use pnpm instead of npm", "pnpm, not npm", "switch from npm to pnpm"."""
+    out = []
+    for rx, new_g, old_g in _REPLACED:
+        for m in rx.finditer(_norm(text)):
+            new, old = m.group(new_g).lower().strip(".,"), m.group(old_g).lower().strip(".,")
+            if new != old and new not in _NOT_TERMS and old not in _NOT_TERMS:
+                out.append((new, old))
+    return out
+
+
+def _has_word(line, word):
+    return re.search(r"(?<![\w@./+-])" + re.escape(word) + r"(?![\w@/+-])", line, re.I) is not None
+
+
+def similar_lines(text, project, threshold=0.3, limit=3, by_term=True):
+    """The person's CLAUDE.md lines that say something close to text, best first. A line
+    that names the term being replaced ("npm" in "use pnpm instead of npm") and not the
+    new one comes first, however many other words the user used."""
+    lines = person_lines(project)
+    found = []
+    for new, old in (replaced_terms(text) if by_term else []):
+        for f, n, line in lines:
+            if _has_word(line, old) and not _has_word(line, new) and all(x["line"] != n for x in found):
+                found.append({"file": f, "line": n, "text": line})
     pseudo = [{"id": "%s:%d" % (f, n), "text": line, "status": "active", "_file": f, "_line": n}
-              for f, n, line in person_lines(project)]
-    return [{"file": r["_file"], "line": r["_line"], "text": r["text"]}
-            for r in similar(text, pseudo, limit=limit, threshold=threshold)]
+              for f, n, line in lines]
+    for r in similar(text, pseudo, limit=limit, threshold=threshold):
+        if all(x["line"] != r["_line"] for x in found):
+            found.append({"file": r["_file"], "line": r["_line"], "text": r["text"]})
+    return found[:limit]
