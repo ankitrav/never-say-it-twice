@@ -120,6 +120,14 @@ Counters are not in `ledger.json`. They live in `state.json` under the rule id: 
 - CLAUDE.md is read as bytes. CRLF files keep CRLF, and lines are numbered one way everywhere (`split("\n")`). A file that is not UTF-8 is never rewritten: rules that would go in its block are shown at SessionStart instead. The block always sits after exactly one blank line, so removing it gives back the person's file byte for byte.
 - `.env*` files are found up to 4 folders down (monorepos), skipping dependency, build and hidden folders, with at most 2000 folders visited. `PASS2`, `PW` and similar count as secret names. `errors.log` is redacted with the project's `.env` values.
 
+## Final review fixes (2026-12-08)
+
+- Hook output (systemMessage, additionalContext, deny reasons) passes through `Redactor(project)` in `hookmain` as a last gate. Hooks and the CLI call `redact.set_project`, so every `redact()` knows the project's `.env` values.
+- `.env` values of 6+ characters are hidden even when glued to something (`-pVALUE`), and in their regex-escaped form. Lessons are built from redacted commands.
+- A write counts as reaching inside a folder only for `rm -r`, `rmdir`, `mv`, `git clean`, `git rm` (not `--cached`) and `find -delete`. `cp x src/` is checked as `src/x`. `git restore .`, `mkdir -p`, `touch` and `chmod` never touch Ledger's files. With no `.claude/ledger`, nothing is protected.
+- A failure on a relative import (`Cannot find module './x'`) is the code's problem, not a wrong-way failure. PostToolUseFailure blames a command part only if the error names its program, or if the command has one part.
+- The one-place dedup applies only when the person's line says the same thing (85%+ of the same words, the same backticked commands and paths, and no "X, not Y").
+
 ## Task and moment scope (job 3, `scope.py`)
 
 A rule can carry a moment: `ledger add --when "migrating"`. The Stop fallback extracts one from wording like "when migrating this", "before releasing", "when writing migrations", "whenever you deploy" or "if you touch the payment code". Moments made only of generic words ("when you're done") are skipped. The moment's specific words become stems (`migrating/migration/migrations/migrate -> migrat`, `committing -> commit`, `payment -> pay`; generic actions like write/add/touch are dropped when something more specific is there).

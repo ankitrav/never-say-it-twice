@@ -334,5 +334,50 @@ class Robustness(unittest.TestCase):
         self.assertNotIn(ANTHROPIC, out)
 
 
+
+class FinalReview(unittest.TestCase):
+    """Found by the final independent review; every value is built by concatenation."""
+
+    def test_formats(self):
+        aws = "wJalrXUtnFEMI/K7MDENG/bPxRfiCY" + "EXAMPLE1K2"
+        cases = [
+            ("post to https://hooks.slack.com/services/T0" + "1ABCDEF/B02GHIJKL/vQ8mXy3Zt1Pq9Rs7Lk2Wn4Df", "vQ8mXy3Zt1Pq9Rs7Lk2Wn4Df"),
+            ("GET https://api.example.com/orders?api_key=" + "Hunt3r22x&page=2", "Hunt3r22x"),
+            ("curl 'https://x.io/a?id=4&token=" + "abc123def456'", "abc123def456"),
+            ("export AWS key " + aws, aws),
+            ("token glpat-" + "xY12AbCdEfGh34IjKl56", "xY12AbCdEfGh34IjKl56"),
+            ("hf_" + "AbCdEfGhIjKlMnOpQrStUvWxYz123456", "AbCdEfGhIjKlMnOpQrStUvWxYz123456"),
+            ("redis://:" + "s3cretpw99@cache:6379/0", "s3cretpw99"),
+            ("mysql -uroot -p" + "hunter22 app", "hunter22"),
+            ("mysql -uroot -p '" + "hunter22' app", "hunter22"),
+            ("sshpass -p " + "hunter22 ssh box", "hunter22"),
+            ("https://discord.com/api/webhooks/123456/" + "AbCdEf123GhIjKl456", "AbCdEf123GhIjKl456"),
+            ("use wJalrXUtnFEMI/K7MDENG/bPxRfiCY" + "EXAMPLEKEY for s3", "bPxRfiCYEXAMPLEKEY"),
+            ("set password to " + "hunter2", "hunter2"),
+            ("change the db password to " + "N3wPass!", "N3wPass"),
+        ]
+        for text, value in cases:
+            self.assertNotIn(value, R.redact(text), text)
+
+    def test_normal_text_kept(self):
+        for text in ["see https://example.com/docs?page=2&sort=asc", "mkdir -p src/app",
+                     "the token to use is in the vault", "send the password to the new hire via 1Password",
+                     "git commit -p", "python -m pytest -p no:cacheprovider",
+                     "db/migrations/20231201_AddUsersTable.sql", "src/components/Header/index.tsx"]:
+            self.assertEqual(R.redact(text), text)
+
+    def test_env_value_glued_to_a_flag_or_escaped(self):
+        tmp = tempfile.TemporaryDirectory()
+        try:
+            with open(os.path.join(tmp.name, ".env"), "w") as f:
+                f.write("DB_PASSWORD=Tr0ub4dor.3x\n")
+            r = R.Redactor(tmp.name)
+            for text in ["mysql -uroot -pTr0ub4dor.3x app", r"(?:^|\s)mysql\s+-pTr0ub4dor\.3x"]:
+                out = r.text(text)
+                self.assertNotIn("Tr0ub4dor", out, text)
+        finally:
+            tmp.cleanup()
+
+
 if __name__ == "__main__":
     unittest.main()

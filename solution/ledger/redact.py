@@ -28,7 +28,29 @@ _PEM = re.compile(
     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)",
     re.DOTALL,
 )
-_URL_CREDS = re.compile(r"([A-Za-z][A-Za-z0-9+.\-]*://)[^/\s:@]+:[^/\s@]+@")
+_URL_CREDS = re.compile(r"([A-Za-z][A-Za-z0-9+.\-]*://)[^/\s:@]*:[^/\s@]+@")  # user optional: redis://:pw@
+# Secrets carried in a URL's query string: ?api_key=..., &token=..., &sig=...
+_QUERY = re.compile(r"(?i)([?&][A-Za-z0-9_\-]*?(?:token|key|secret|sig|signature|password|passwd|pwd|auth|"
+                    r"credential|session)[A-Za-z0-9_\-]*=)[^&\s#'\"]+")
+_WEBHOOKS = [
+    re.compile(r"(hooks\.slack\.com/(?:services|workflows|triggers)/)[A-Za-z0-9/_\-]+"),
+    re.compile(r"(discord(?:app)?\.com/api/webhooks/)[A-Za-z0-9/_\-]+"),
+    re.compile(r"(webhook\.office\.com/webhookb2/)[A-Za-z0-9/_@\-]+"),
+]
+# Database clients take the password glued to -p: mysql -pSECRET; sshpass -p SECRET.
+_DB_PW = re.compile(r"(\b(?:mysql|mariadb|mysqldump|mysqladmin|mycli)\b[^\n;&|]*?\s-p)"
+                    r"(?:[ \t]*'[^'\n]*'|[ \t]*\"[^\"\n]*\"|(?=\S)[^\s'\"]+)")
+_SSHPASS = re.compile(r"(\bsshpass\b(?:\s+-[A-Za-z]+)*?\s+-p[ \t]*)(?:'[^'\n]*'|\"[^\"\n]*\"|\S+)")
+# A bare AWS secret access key: 40 characters of base64 with mixed case and digits.
+_AWS_SECRET = re.compile(r"(?<![A-Za-z0-9/+=])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])")
+
+
+def _aws_sub(m):
+    s = m.group(0)
+    digits = sum(c.isdigit() for c in s)
+    upper = sum(c.isupper() for c in s)
+    lower = sum(c.islower() for c in s)
+    return REDACTED if digits >= 1 and upper >= 4 and lower >= 4 and _entropy(s) >= 4.0 else s
 _BEARER = re.compile(r"(?i)(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/\-]{12,}=*")
 _TOKENS = [
     re.compile(r"\bsk-(?:ant-|proj-)?[A-Za-z0-9_\-]{20,}"),
@@ -40,6 +62,9 @@ _TOKENS = [
     re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{10,}"),
     re.compile(r"\bAIza[0-9A-Za-z_\-]{35}\b"),
     re.compile(r"\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}"),
+    re.compile(r"\bglpat-[A-Za-z0-9_\-]{20,}"),
+    re.compile(r"\bhf_[A-Za-z0-9]{30,}"),
+    re.compile(r"\bxapp-[A-Za-z0-9\-]{10,}"),
 ]
 
 # --- 2. Named values ---------------------------------------------------------
@@ -58,7 +83,7 @@ _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _PAIR = re.compile(
     r"(?<![A-Za-z0-9_])"
     r"(?P<pre>(?P<q>[\"']?)(?P<name>[A-Za-z_][A-Za-z0-9_.\-]*)(?P=q)[ \t]*[:=][ \t]*)"
-    r"(?P<val>\"[^\"\n]*\"|'[^'\n]*'|[^\s\"',;]+)"
+    r"(?P<val>\"[^\"\n]*\"|'[^'\n]*'|(?!//)[^\s\"',;]+)"  # not "https://..." as name: value
 )
 # A secret stated in prose: "the password for staging is hunter2", "our api key is Zx81-qq".
 # The value is hidden only if it looks like one (a digit or a symbol in it, or 12+ characters),
@@ -67,7 +92,7 @@ _PROSE = re.compile(
     r"(?i)(?P<pre>\b(?:password|passwd|passphrase|pass ?code|secret|token|api[ _-]?key|access[ _-]?key|"
     r"private[ _-]?key|credentials?)"
     r"(?:\s+(?:for|of|on|to)\s+(?:the\s+)?[\w.-]+(?:\s+[\w.-]+)?)?"
-    r"(?:'s\s+|\s*[:=]\s+|\s+(?:is|was)(?:\s+set\s+to)?\s+|\s+)[\"'`]?)"
+    r"(?:'s\s+|\s*[:=]\s+|\s+(?:is|was)(?:\s+set\s+to)?\s+|\s+to\s+|\s+)[\"'`]?)"
     r"(?P<val>[^\s\"'`,;]+)")
 
 
@@ -288,8 +313,18 @@ def process_env_values():
 def _values_regex(values):
     if not values:
         return None
-    alts = "|".join(re.escape(v) for v in sorted(values, key=len, reverse=True))
-    return re.compile(r"(?<![A-Za-z0-9_])(?:" + alts + r")(?![A-Za-z0-9_])")
+    forms = set()
+    for v in values:
+        forms.add(v)
+        forms.add(re.escape(v))  # the same value inside a regex Ledger built (bash_regex)
+    long_alts = "|".join(re.escape(v) for v in sorted((f for f in forms if len(f) >= 6), key=len, reverse=True))
+    short_alts = "|".join(re.escape(v) for v in sorted((f for f in forms if len(f) < 6), key=len, reverse=True))
+    parts = []
+    if long_alts:  # long values: hidden even when glued to something (mysql -pSECRET)
+        parts.append(r"(?:" + long_alts + r")")
+    if short_alts:
+        parts.append(r"(?<![A-Za-z0-9_])(?:" + short_alts + r")(?![A-Za-z0-9_])")
+    return re.compile("|".join(parts))
 
 
 # --- Public API --------------------------------------------------------------
@@ -324,6 +359,12 @@ class Redactor(object):
             s = self._values.sub(REDACTED, s)
         s = _PEM.sub(REDACTED, s)
         s = _URL_CREDS.sub(lambda m: m.group(1) + REDACTED + "@", s)
+        s = _QUERY.sub(lambda m: m.group(1) + REDACTED, s)
+        for pattern in _WEBHOOKS:
+            s = pattern.sub(lambda m: m.group(1) + REDACTED, s)
+        s = _DB_PW.sub(lambda m: m.group(1) + REDACTED, s)
+        s = _SSHPASS.sub(lambda m: m.group(1) + REDACTED, s)
+        s = _AWS_SECRET.sub(_aws_sub, s)
         s = _BEARER.sub(lambda m: m.group(1) + REDACTED, s)
         for pattern in _TOKENS:
             s = pattern.sub(REDACTED, s)
@@ -352,6 +393,12 @@ class Redactor(object):
 
 
 _default = None
+
+
+def set_project(project_dir):
+    """Hooks and the CLI call this once, so every redact() also knows the project's .env values."""
+    global _default
+    _default = Redactor(project_dir)
 
 
 def _get_default():

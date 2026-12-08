@@ -185,9 +185,6 @@ class SelfProtection(unittest.TestCase):
         self.assertEqual(decision(self.tool("Bash", {"command": "ledger forget r1"})), "deny")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class ShellReading(unittest.TestCase):
     """Found by an independent review: harmless commands were asked or denied. A command
@@ -232,7 +229,8 @@ class ShellReading(unittest.TestCase):
             self.assertTrue(hit(cmd), cmd)
 
     def test_ledger_files_reads_allowed_writes_denied(self):
-        t = enforce.bash_touches_ledger_files
+        store.add_rule(self.p, {"text": "x"})
+        t = lambda c: enforce.bash_touches_ledger_files(c, self.p)
         for cmd in ["git add .claude/ledger/ledger.json", 'git commit -m "update .claude/ledger rules"',
                     "cat .claude/ledger/ledger.json | python3 -m json.tool", "git diff .claude/ledger/ 2>&1",
                     "ls .claude/ledger"]:
@@ -243,3 +241,34 @@ class ShellReading(unittest.TestCase):
                     "git checkout .claude/ledger/ledger.json", "cp /tmp/x .claude/rules/ledger-src.md",
                     "echo 'unbalanced > .claude/ledger/ledger.json"]:
             self.assertTrue(t(cmd), cmd)
+
+
+class FinalReviewBlocks(unittest.TestCase):
+    def setUp(self):
+        self.repo = ScratchRepo({"src/generated/a.py": "x\n", "tpl/x.txt": "t\n", "src/app.py": "y\n"}, user="Ankit")
+        self.p = self.repo.dir
+
+    def tearDown(self):
+        self.repo.cleanup()
+
+    def test_whole_tree_git_and_copies_not_ledger_writes(self):
+        store.add_rule(self.p, {"text": "x"})  # .claude/ledger exists
+        for cmd in ["git restore .", "git checkout -- .", "cp ../x.txt .", "chmod -R u+w .", "git rm -r --cached .",
+                    "mkdir -p .claude", "cp settings.json .claude/", "touch .claude"]:
+            self.assertFalse(enforce.bash_touches_ledger_files(cmd, self.p), cmd)
+        for cmd in ["rm -rf .claude", "git clean -fdx .claude", "mv .claude /tmp/x", "rm -rf ."]:
+            self.assertTrue(enforce.bash_touches_ledger_files(cmd, self.p), cmd)
+
+    def test_nothing_to_protect_without_ledger(self):
+        self.assertFalse(enforce.bash_touches_ledger_files("rm -rf .claude", self.p))
+
+    def test_copy_into_a_parent_folder_is_not_an_edit(self):
+        w = lambda c: enforce.bash_writes_to(self.p, c, ["src/generated/**"])
+        for cmd in ["cp tpl/x.txt src/", "touch src", "mkdir -p src", "chmod u+w src"]:
+            self.assertFalse(w(cmd), cmd)
+        for cmd in ["cp tpl/x.txt src/generated/", "cp tpl/x.txt src/generated/a.py", "rm -r src", "cp a.py src/generated"]:
+            self.assertTrue(w(cmd), cmd)
+
+
+if __name__ == "__main__":
+    unittest.main()

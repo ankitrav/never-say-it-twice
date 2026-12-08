@@ -313,6 +313,7 @@ def main(argv=None):
         parser.print_help()
         return 2
     project = store.find_project_dir()
+    redact.set_project(project)
     if a.cmd == "status":
         a.all = False
     handler = {

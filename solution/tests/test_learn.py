@@ -152,5 +152,42 @@ class Flow(unittest.TestCase):
         self.assertNotIn(FAKE_TOKEN, self.repo.all_written_text())
 
 
+
+class FinalReview(unittest.TestCase):
+    def setUp(self):
+        self.repo = ScratchRepo({".env": "DB_PASSWORD=Tr0ub4dor.3x\n", "package.json": json.dumps({"scripts": {"test": "jest"}})},
+                                user="Ankit")
+        self.p = self.repo.dir
+
+    def tearDown(self):
+        self.repo.cleanup()
+
+    def test_password_in_a_failed_command_never_kept_or_shown(self):
+        outs = [run_hook(self.p, "post_tool_use_failure", {
+            "session_id": "s", "tool_name": "Bash", "tool_input": {"command": "mysql -uroot -pTr0ub4dor.3x app"},
+            "error": "Exit code 127\nbash: mysql: command not found"})]
+        outs.append(run_hook(self.p, "post_tool_use", {
+            "session_id": "s", "tool_name": "Bash", "tool_input": {"command": "mariadb -uroot -pTr0ub4dor.3x app"},
+            "tool_response": {"stdout": "ok", "stderr": ""}}))
+        run_ledger(self.p, "learn", "--failed", "httpie -a admin:Tr0ub4dor.3x x", "--works", "http -a x", "--why", "y")
+        self.assertNotIn("Tr0ub4dor", self.repo.all_written_text())
+        self.assertNotIn("Tr0ub4dor", json.dumps(outs))
+
+    def test_test_failing_on_a_relative_import_is_not_a_lesson(self):
+        err = "Exit code 1\nCannot find module './pricing' from 'src/cart.test.js'"
+        out = run_hook(self.p, "post_tool_use_failure", {"session_id": "s", "tool_name": "Bash",
+                                                         "tool_input": {"command": "npm test"}, "error": err})
+        self.assertIsNone(out)
+        run_hook(self.p, "post_tool_use", {"session_id": "s", "tool_name": "Bash",
+                                           "tool_input": {"command": "npx jest src/cart.test.js"},
+                                           "tool_response": {"stdout": "PASS", "stderr": ""}})
+        self.assertEqual(store.load_ledger(self.p)["rules"], [])
+
+    def test_prompt_echo_hides_env_values(self):
+        out = run_hook(self.p, "user_prompt_submit", {"session_id": "s", "prompt":
+                       "From now on log in with Tr0ub4dor.3x for the staging db."})
+        self.assertNotIn("Tr0ub4dor", json.dumps(out))
+
+
 if __name__ == "__main__":
     unittest.main()

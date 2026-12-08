@@ -368,3 +368,14 @@ def similar_lines(text, project, threshold=0.3, limit=3, by_term=True):
         if all(x["line"] != r["_line"] for x in found):
             found.append({"file": r["_file"], "line": r["_line"], "text": r["text"]})
     return found[:limit]
+
+
+def says_the_same(a, b):
+    """Two lines say the same thing: nearly the same words, the same backticked commands
+    and paths, and neither replaces something the other keeps ("make test, not npm test")."""
+    if set(_BACKTICK.findall(a)) != set(_BACKTICK.findall(b)):
+        return False
+    if replaced_terms(a) or replaced_terms(b):
+        return False
+    ta, tb = _tokens(a), _tokens(b)
+    return bool(ta and tb) and len(ta & tb) / float(len(ta | tb)) >= 0.85

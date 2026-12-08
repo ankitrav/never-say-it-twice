@@ -83,9 +83,6 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(store.find_project_dir(sub, env={"CLAUDE_PROJECT_DIR": self.p}), self.p)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class ErrorLog(unittest.TestCase):
     def test_error_log_hides_project_env_values(self):
@@ -96,3 +93,7 @@ class ErrorLog(unittest.TestCase):
             self.assertNotIn("plainpassword99", repo.read(".claude/ledger/errors.log"))
         finally:
             repo.cleanup()
+
+
+if __name__ == "__main__":
+    unittest.main()

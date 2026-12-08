@@ -17,10 +17,13 @@ def main(event):
         if not isinstance(inp, dict):
             return 0
         project = store.find_project_dir(inp.get("cwd") or os.getcwd())
+        from . import redact
+        redact.set_project(project)
         handler = hooks.HANDLERS.get(event)
         out = handler(inp, project) if handler else None
         if out:
-            sys.stdout.write(json.dumps(out))
+            # Last gate: nothing Claude or the person is shown may carry a known secret.
+            sys.stdout.write(json.dumps(redact.redact_obj(out)))
     except Exception as e:  # never break Claude Code
         try:
             from . import store

@@ -436,8 +436,11 @@ def post_tool_use_failure(inp, project):
         return None
     part = learn.failing_segment(cmd, error)
     if not part:
+        # Only a one-part command can be blamed without its program named in the error.
         parts = learn.segments(cmd)
-        part = parts[-1] if parts else cmd
+        if len(parts) != 1 or parts[0].split()[0] in learn.READING:
+            return None
+        part = parts[0]
     return _note_wrong_way(project, inp.get("session_id") or "default", part, error, "PostToolUseFailure")
 
 

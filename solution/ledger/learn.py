@@ -32,8 +32,20 @@ PROGRAM_PURPOSE = {"pytest": "test", "jest": "test", "vitest": "test", "mocha": 
 MAX_PENDING = 20
 
 
+# "Cannot find module './pricing'": the code under test is broken, not the way it was run.
+_RELATIVE = re.compile(r"(?:Cannot find module|ENOENT|No such file or directory|No module named)[^\n]*?['\"]\.\.?/"
+                       r"|['\"]\.\.?/[^'\"\n]*['\"][^\n]*(?:Cannot find module|ENOENT|No such file)")
+
+
+def _wrong_lines(text):
+    return [l for l in (text or "").splitlines()
+            if WRONG_WAY.search(l) and not l.startswith("Exit code") and not _RELATIVE.search(l)]
+
+
 def wrong_way(error):
-    return bool(error) and bool(WRONG_WAY.search(error))
+    if not error:
+        return False
+    return bool(_wrong_lines(error)) or bool(re.search(r"^Exit code 127\b", error, re.M))
 
 
 def first_error_line(error):
@@ -84,8 +96,7 @@ def failing_segment(cmd, output):
     """The part of cmd that the wrong-way error in output belongs to, or None. The error
     line must name that part's program ("npm error Missing script", "make: *** No rule",
     "bash: python: command not found"); reading tools never count."""
-    lines = [l for l in (output or "").splitlines()
-             if WRONG_WAY.search(l) and not l.startswith("Exit code")]
+    lines = _wrong_lines(output)
     if not lines:
         return None
     for core in segments(cmd):
@@ -151,6 +162,8 @@ def _lesson_exists(project, failed):
 def note_failure(project, session, command, error):
     """Record a wrong-way failure. Returns an auto lesson if this is the second session
     it failed in, else None."""
+    from . import redact
+    command = redact.Redactor(project).text(command)
     with store.locked(project):
         pending = load_pending(project)
         err = first_error_line(error)
@@ -177,7 +190,11 @@ def _resolve(project, failed):
 
 
 def save_lesson(project, failed, works, why, capture="paired", who=None):
-    """A lesson that blocks the failing command from the next try on."""
+    """A lesson that blocks the failing command from the next try on. Built from the
+    redacted commands, so a password in them never reaches the regex or the text."""
+    from . import redact
+    red = redact.Redactor(project)
+    failed, works, why = red.text(failed), red.text(works), red.text(why)
     rule = store.add_rule(project, {
         "text": "Use `%s`, not `%s`" % (works, failed),
         "why": why,

@@ -97,17 +97,6 @@ def matching_rules(project, tool_name, tool_input, rules):
     return hits
 
 
-def bash_writes_to(project, cmd, globs):
-    """A Bash command that really writes to a path an edit rule protects (a redirect into
-    it, cp/mv/rm/tee/touch/sed -i on it, git checkout of it), so an edit rule can't be
-    dodged through the shell. Reading, searching or running code there is not a write."""
-    for rel in written_paths(project, cmd) or []:
-        for g in globs:
-            if _covers(rel, g):
-                return True
-    return False
-
-
 def count_violation(project, rule_id):
     """Add one violation; returns the new count."""
     with store.state_txn(project) as s:
@@ -283,65 +272,114 @@ def _split_redirects(seg):
 
 
 def written_paths(project, cmd):
-    """Project-relative paths a command writes, or None if it can't be read (unbalanced
-    quotes). An interpreter running inline code gives the marker "<inline>" plus any path
-    named in that code."""
+    """(project-relative path, reaches_inside) for each path a command writes, or None if
+    the command can't be read (unbalanced quotes). reaches_inside is True when the write
+    also changes what is under a folder (rm -r, mv, git clean, chmod -R, find -delete);
+    `mkdir -p src`, `touch src` or `cp x src/` do not touch src/generated/. An interpreter
+    running inline code gives ("<inline>", False) plus any Ledger path named in that code."""
     segs = _segments(cmd)
     if segs is None:
         return None
     out, cwd = [], ""
+
+    def add(p, inside):
+        rel = rel_path(project, p if os.path.isabs(p) else os.path.join(cwd, p))
+        if rel:
+            out.append((rel, inside))
+
     for seg in segs:
-        words, paths = _split_redirects(seg)
+        words, redirects = _split_redirects(seg)
         head, args = _head(words)
         opts = [a for a in args if a.startswith("-")]
         plain = [a for a in args if not a.startswith("-")]
+        recursive = any(re.match(r"^-[A-Za-z]*[rR]", o) or o in ("--recursive",) for o in opts)
+        for t in redirects:
+            add(t, False)
         if head == "cd":
             cwd = os.path.join(cwd, plain[0]) if plain and not os.path.isabs(plain[0]) else (plain[0] if plain else "")
-            continue
-        if head in _WRITE_ANY:
-            paths += plain
+        elif head in ("rm", "rmdir", "unlink", "shred"):
+            for a in plain:
+                add(a, head == "rm" and recursive or head == "rmdir")
         elif head == "mv":
-            paths += plain  # the source goes away too
+            for a in plain[:-1]:
+                add(a, True)  # the source and everything in it goes away
+            if plain:
+                add(_into(project, cwd, plain[-1], plain[:-1]), True)
+        elif head in ("chmod", "chown"):
+            for a in plain[1:]:
+                add(a, False)  # permissions, not contents
+        elif head in ("touch", "truncate", "tee", "mkdir"):
+            for a in plain:
+                add(a, False)
         elif head in _WRITE_LAST:
-            paths += plain[-1:]
+            if len(plain) >= 2:
+                for src in plain[:-1]:
+                    add(_into(project, cwd, plain[-1], [src]), recursive)
         elif head in ("sed", "perl") and any(o.startswith("-i") or o.startswith("--in-place") for o in opts):
-            paths += plain
-        elif head == "git" and plain and plain[0] in _GIT_WRITES:
-            paths += [a for a in plain[1:]]
-        elif head == "find" and ("-delete" in args or any(a in ("rm", "mv", "sed") for a in args)):
-            paths += [a for a in plain if not a.startswith(("*", "{"))][:1]
+            for a in plain:
+                add(a, False)
+        elif head == "git" and plain and plain[0] in _GIT_WRITES and not (plain[0] == "rm" and "--cached" in opts):
+            sub = plain[0]
+            for a in plain[1:]:
+                add(a, sub in ("clean", "rm") and (sub == "clean" or recursive))
+        elif head == "find" and "-delete" in args:
+            for a in [x for x in plain if not x.startswith(("*", "{"))][:1]:
+                add(a, True)
         elif head == "dd":
-            paths += [a[3:] for a in args if a.startswith("of=")]
+            for a in args:
+                if a.startswith("of="):
+                    add(a[3:], False)
         elif head in _INTERPRETERS and any(o in ("-c", "-e") for o in opts):
-            out.append("<inline>")
-            paths += [m.group(0).strip("'\"(=") for m in LEDGER_PATH_RE.finditer(" ".join(args))]
-        for p in paths:
-            rel = rel_path(project, p if os.path.isabs(p) else os.path.join(cwd, p))
-            if rel:
-                out.append(rel)
+            out.append(("<inline>", False))
+            for m in LEDGER_PATH_RE.finditer(" ".join(args)):
+                add(m.group(0).strip("'\"(= "), False)
     return out
 
 
-def _covers(rel, glob):
-    """Writing rel touches glob: rel matches it, or rel is a folder above it (rm -rf src)."""
-    if rel in (".", ""):
+def _into(project, cwd, dest, sources):
+    """`cp x src/` writes src/x: a destination that is a folder gets the source's name."""
+    full = os.path.join(project, cwd, dest)
+    if (dest.endswith("/") or os.path.isdir(full)) and len(sources) == 1:
+        return os.path.join(dest, os.path.basename(sources[0].rstrip("/")))
+    return dest
+
+
+def _covers(rel, glob, inside):
+    """Writing rel touches glob: rel matches it, or (for a write that reaches inside a
+    folder) rel is a folder above it."""
+    if globmatch(rel, glob):
         return True
-    return globmatch(rel, glob) or glob.startswith(rel.rstrip("/") + "/")
+    if not inside:
+        return False
+    return rel in (".", "") or glob.startswith(rel.rstrip("/") + "/")
+
+
+def bash_writes_to(project, cmd, globs):
+    """A Bash command that really writes to a path an edit rule protects (a redirect into
+    it, cp/mv/rm/tee/touch/sed -i on it, git checkout of it), so an edit rule can't be
+    dodged through the shell. Reading, searching or running code there is not a write."""
+    for rel, inside in written_paths(project, cmd) or []:
+        if any(_covers(rel, g, inside) for g in globs):
+            return True
+    return False
 
 
 def bash_touches_ledger_files(cmd, project="."):
-    """A Bash command that would change Ledger's own files. Reading them, `git add` and
-    `git diff` are fine. A command that can't be read and names them is refused."""
+    """A Bash command that would change Ledger's own files. Reading them, `git add`,
+    `git diff` and whole-tree commands like `git restore .` are fine. A command that
+    can't be read and names them is refused. Nothing to protect, nothing refused."""
+    if not os.path.isdir(os.path.join(project, ".claude", "ledger")):
+        return False
     mentions = bool(cmd) and bool(LEDGER_PATH_RE.search(cmd))
     paths = written_paths(project, cmd)
     if paths is None:
         return mentions
-    for rel in paths:
+    for rel, inside in paths:
         if rel == "<inline>":
             continue
-        if protected_path(rel) or _covers(rel, ".claude/ledger/**") or _covers(rel, ".claude/rules/ledger-x.md"):
+        if protected_path(rel) or _covers(rel, ".claude/ledger/x", inside):
             return True
-    if "<inline>" in paths and mentions:
+    if ("<inline>", False) in paths and mentions:
         return True
     return False
 

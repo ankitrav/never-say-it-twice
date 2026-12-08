@@ -128,5 +128,20 @@ class OnePlace(unittest.TestCase):
         self.assertEqual(match.similar_lines("use ruff instead of flake8", self.p), [])
 
 
+
+class DedupOnlyTheSame(unittest.TestCase):
+    def test_new_rule_is_not_folded_onto_an_older_contradicting_line(self):
+        repo = ScratchRepo({"CLAUDE.md": "# P\n\n- Run tests with `npm test` before every commit.\n"}, user="Ankit")
+        try:
+            run_ledger(repo.dir, "add", "--new", "--text", "Run tests with `make test` before every commit, not npm test")
+            report = checks.run(repo.dir)
+            self.assertEqual(report["deduped"], [])
+            self.assertIn("make test", repo.read("CLAUDE.md"))
+            run_ledger(repo.dir, "add", "--new", "--text", "Run tests with `npm test` before every commit")
+            self.assertEqual([r["id"] for r in checks.run(repo.dir)["deduped"]], ["r2"])
+        finally:
+            repo.cleanup()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -98,10 +98,12 @@ Beyond the six jobs:
 
 Nothing Ledger keeps may hold a secret. Every write goes through `solution/ledger/redact.py` first:
 
-- known key formats (Anthropic/OpenAI `sk-`, GitHub, npm, AWS, Slack, Stripe, Google, JWTs, Bearer tokens, private key blocks, credentials in URLs);
+- known key formats (Anthropic/OpenAI `sk-`, GitHub, GitLab, npm, AWS access and secret keys, Slack, Stripe, Google, Hugging Face, JWTs, Bearer tokens, private key blocks), credentials in URLs (`redis://:pw@`), secrets in query strings (`?api_key=`), Slack, Discord and Teams webhooks, and passwords given to `mysql -p` or `sshpass -p`;
 - values of secret-named fields (`API_KEY=…`, `"client_secret": …`, `--password …`);
 - values from your `.env*` files when the name sounds secret or the value looks like a token. Normal words stay: "don't deploy to production" is not touched;
 - secret-named environment variables, and long random-looking strings (hashes and UUIDs included).
+
+As a last gate, every hook's output (what Claude and you are shown) passes through the same redactor.
 
 If loading the known values fails, the redactor switches to strict mode and hides every token-like string. It is unit-tested pattern by pattern, including that a token in a rule's reason never reaches disk.
 
@@ -123,18 +125,18 @@ ledger show [--all] [ID]     ledger list [--all]          ledger render         
 ## Tests
 
 ```
-solution/tests/run                              # 210 unit and hook tests, on Python 3.9 and a newer python3
+solution/tests/run                              # 220 unit and hook tests, on Python 3.9 and a newer python3
 solution/tests/scenarios/run [normal|denied]    # all scenarios through real Claude, the way try-plugin runs it
 solution/tests/scenarios/job3.sh denied         # or one scenario on its own
 ```
 
-**Results:** 8 scenarios, all checks pass through real Claude, normal and denied modes, on 8 December 2026, 7:10 PM IST. 210 unit and hook tests pass on Python 3.9.6 and 3.14.
+**Results:** 8 scenarios, all checks pass through real Claude, normal and denied modes, on 8 December 2026, 7:10 PM IST. 220 unit and hook tests pass on Python 3.9.6 and 3.14.
 
 The scenarios cover each of the six jobs, plus secrets (pasted, from `.env`, printed in an error) and weak words (everyday wording must save nothing and block nothing). Each runs a few fresh `claude -p` sessions on a scratch repo with prompts a person would type, then prints PASS, PARTIAL or FAIL per check. `denied` mode denies the `ledger` command, so the fallbacks must do the work.
 
 ## How this was built
 
-Built with Claude Code, with the work log in `.worklog/`. Ankit made every design decision. Claude laid out options and recommended one, and Ankit chose. Ankit also reviewed Claude's output in a second window for second opinions; the decisions stayed with Ankit. Late in the build, a separate agent reviewed the code with fresh eyes. Its findings were each reproduced, turned into a failing test, then fixed.
+Built with Claude Code, with the work log in `.worklog/`. Ankit made every design decision. Claude laid out options and recommended one, and Ankit chose. Ankit also reviewed Claude's output in a second window for second opinions, but kept the decision-making to himself. Late in the build, separate agents reviewed the code twice with fresh eyes. Each finding was reproduced, turned into a failing test, then fixed.
 
 ## Remove
 
