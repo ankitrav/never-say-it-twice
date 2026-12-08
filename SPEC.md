@@ -166,16 +166,18 @@ A line is skipped when its rule part (before `;`, `,`, " because", ...) has a co
 
 Imported rules are `origin: import`, `site: inline`, and follow the same warn-first, then deny path. When the line leaves CLAUDE.md the rule is retired ("no longer in CLAUDE.md"); if the line comes back, the rule comes back. A rule the user forgot is never resurrected. SessionStart reports newly enforced lines and retired ones. Nothing is written when CLAUDE.md has no importable lines. A wrong block on the person's machine is worse than a missed one.
 
-## Deterministic checks (`checks.py`, run at SessionStart)
+## Deterministic checks (`checks.py`, run at SessionStart and by `ledger check`) — job 2, built
 
 - `until`:
   - `branch_merged` (`gitinfo.py`): merged only if the branch had commits of its own that are now in the default branch. An empty branch looks merged to `git branch --merged`; it is not. Evidence of own commits, any of: it was ahead of the default branch when the rule was saved (`until.ahead`), its tip moved since then (`until.tip`, a 12-character sha so the redactor keeps it), its tip is off the default branch's first-parent line (merge commit), a merge commit names it, or its reflog has commits. A deleted branch counts as merged only if a merge commit on the default branch names it.
-  - `path_exists` / `path_missing`: plain file checks
-  - `date`: passed
-  - If met, set `retired` with a reason.
-- `refs`: every path still exists, every backticked command's script still exists (`package.json` scripts, Makefile targets, `pyproject` scripts). If not, set `stale` with a reason.
-- Native instruction drift: scan `CLAUDE.md` (outside the block) and `.claude/rules/*.md` for backticked paths and commands that no longer exist, and report them as stale lines with line numbers. This is "the code moved".
-- One rule, one place (see above).
+  - `date`: today is on or after it.
+  - `path_exists` / `path_missing`: plain file checks. The fallback extracts these from "until `legacy/` is deleted" / "until `src/new_api.py` exists".
+  - `text`: left for people, and shown with the rule.
+  - When met: status `retired`, reason "until met: …", the block or rules file is re-rendered (the line disappears), and the next SessionStart reports it **once** with what, who, when and why it ended. Auto-saved rules retire the same way.
+- `refs`: a path that no longer exists, an npm/pnpm/yarn/bun script missing from `package.json`, or a `make` target missing from the Makefile sets `stale_reason`. The rule stays active (never silently removed); SessionStart lists it and tells Claude to ask the person, then update with `--replaces` or, if they say so, `forget`.
+- Native instruction drift: backticked paths (known extension or trailing `/`; `.env*`, globs, URLs, code like `client.fetch()` and refs like `origin/main` are ignored) and `make`/`npm run` commands in `CLAUDE.md` outside the block and in `.claude/rules/*.md` (not Ledger's own) that no longer exist are reported with file and line number. Claude is told to show the person the exact change and edit only if they agree. Ledger never edits those lines itself.
+- Reports are in full when new or changed, and one short "still stale: …" line otherwise, so they don't flood every session.
+- One rule, one place (job 5, not built yet).
 - Extension: rules with `hits == 0` after N sessions are flagged as candidates to retire.
 
 ## Redactor (hard gate, `redact.py`)

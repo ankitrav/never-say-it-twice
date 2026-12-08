@@ -7,7 +7,7 @@ Claude Code always keeps working.
 import re
 import shlex
 
-from . import enforce, imports, match, redact, render, store
+from . import checks, enforce, imports, match, redact, render, store
 
 DONT_RETRY = ("If it is denied, don't retry: Ledger saves it automatically at the end of the turn. "
               "Never ask the user to run ledger commands.")
@@ -68,6 +68,8 @@ def session_start(inp, project):
     if retired:
         parts.append("No longer enforced, because the line left CLAUDE.md: " +
                      "; ".join('"%s"' % r["text"] for r in retired))
+    parts += _check_report(project, quiet)
+    data = store.load_ledger(project)
     auto = [r for r in data["rules"] if r.get("status") == "active" and r.get("capture") == "auto"]
     if auto and quiet:
         parts.append("Agreed in earlier sessions, saved by Ledger from the user's own words. "
@@ -80,6 +82,49 @@ def session_start(inp, project):
     if auto:
         parts += [describe_full(r) for r in auto[-MAX_AUTO_SHOWN:]]
     return _context("SessionStart", "\n".join(parts))
+
+
+def _check_report(project, quiet):
+    """Job 2 at session start: retired rules (once), stale rules and stale lines
+    (in full when new or changed, as one short line otherwise)."""
+    report = checks.run(project)
+    state = store.load_state(project)
+    out = []
+    data = store.load_ledger(project)
+    unreported = [store.get_rule(project, rid, data) for rid in state.get("retired_unreported", [])]
+    unreported = [r for r in unreported if r]
+    if unreported:
+        out.append("Ledger retired these rules because their end condition is met (they no longer apply):")
+        out += ['- %s "%s" (%s, %s): %s' % (r["id"], r.get("text", ""), r.get("who", "user"),
+                                            store.short_date(r.get("when")), r.get("status_reason", ""))
+                for r in unreported]
+    stale_sig = sorted("%s|%s" % (r["id"], r.get("stale_reason", "")) for r in report["stale_rules"])
+    drift_sig = sorted("%s|%d|%s" % (d["file"], d["line"], d["ref"]) for d in report["drift"])
+    fix = ("Ask the user whether it still applies." if quiet else
+           "Ask the user whether it still applies, then update it with `ledger add --replaces ID` "
+           "or, if they say so, `ledger forget ID`.")
+    if report["stale_rules"]:
+        if stale_sig != state.get("stale_seen"):
+            out.append("Ledger: these rules mention something that no longer exists. " + fix)
+            out += ['- %s "%s": %s' % (r["id"], r.get("text", ""), r["stale_reason"]) for r in report["stale_rules"]]
+        else:
+            out.append("Ledger: still stale: " + ", ".join(r["id"] for r in report["stale_rules"]) + ".")
+    if report["drift"]:
+        if drift_sig != state.get("drift_seen"):
+            out.append("Ledger: these instructions look stale because the code moved. Tell the user and offer "
+                       "to update the line (show the exact change; edit only if they agree):")
+            out += ["- %s line %d: %s (%s)" % (d["file"], d["line"], d["text"][:160], d["why"])
+                    for d in report["drift"][:10]]
+        else:
+            out.append("Ledger: still stale: " + ", ".join("%s line %d (`%s`)" % (d["file"], d["line"], d["ref"])
+                                                          for d in report["drift"][:10]) + ".")
+    if unreported or stale_sig != state.get("stale_seen") or drift_sig != state.get("drift_seen"):
+        if store.ledger_path(project) and (data["rules"] or report["drift"]):
+            with store.state_txn(project) as s:
+                s["retired_unreported"] = []
+                s["stale_seen"] = stale_sig
+                s["drift_seen"] = drift_sig
+    return out
 
 
 # --- UserPromptSubmit ------------------------------------------------------------------

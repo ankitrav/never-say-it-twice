@@ -20,7 +20,7 @@ CUES = [re.compile(p, _FLAGS) for p in [
     r"\b(?:don't|dont|do not|never)\s+(?:ever\s+)?(?:use|run|edit|touch|change|modify|commit|push|add|"
     r"call|import|delete|remove|deploy|install|merge|rename|move|upgrade|bump)\b",
     r"\balways\s+(?:use|run|ask|check|add|write|test|call|keep|put|commit)\b",
-    r"\buntil\b.*\b(?:merged|done|released|shipped|finished|over|lands|landed)\b",
+    r"\buntil\b.*\b(?:merged|done|released|shipped|finished|over|lands|landed|deleted|removed|gone|exists)\b",
     r"\buntil\s+\d{4}-\d{2}-\d{2}\b",
     r"\bwe(?:'ve)?\s+(?:decided|agreed|chose)\b",
     r"\b(?:let's|lets|we'll|we will)\s+(?:use|stick with|go with|keep)\b",
@@ -138,10 +138,20 @@ def find_branch(project, phrase):
     return best
 
 
+_UNTIL_GONE = re.compile(r"\buntil\s+`?([\w./\-]+/?)`?\s+(?:is|are|gets|get|has been)\s+(?:deleted|removed|gone)\b", _FLAGS)
+_UNTIL_THERE = re.compile(r"\buntil\s+`?([\w./\-]+/?)`?\s+(?:exists|is (?:added|created|in place)|lands)\b", _FLAGS)
+
+
 def extract_until(text, project):
     m = _UNTIL_DATE.search(text)
     if m:
         return {"type": "date", "value": m.group(1)}
+    m = _UNTIL_GONE.search(text)
+    if m and ("/" in m.group(1) or "." in m.group(1)):
+        return {"type": "path_missing", "value": m.group(1)}
+    m = _UNTIL_THERE.search(text)
+    if m and ("/" in m.group(1) or "." in m.group(1)):
+        return {"type": "path_exists", "value": m.group(1)}
     m = _UNTIL.search(text)
     if not m:
         return None

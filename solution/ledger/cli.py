@@ -8,7 +8,7 @@ Stop hook's fallback knows it does not need to save anything itself.
 import argparse
 import sys
 
-from . import gitinfo, match, redact, render, store
+from . import checks, gitinfo, match, redact, render, store
 
 UNTIL_TYPES = ("branch_merged", "path_exists", "path_missing", "date")
 
@@ -98,6 +98,19 @@ def cmd_list(project, a):
     return 0
 
 
+def cmd_check(project, a):
+    report = checks.run(project)
+    if not (report["retired"] or report["stale_rules"] or report["drift"]):
+        _print("All rules and instructions check out.")
+    for r in report["retired"]:
+        _print("Retired %s: %s (%s)" % (r["id"], r["text"], r["status_reason"]))
+    for r in report["stale_rules"]:
+        _print("Stale %s: %s (%s)" % (r["id"], r["text"], r["stale_reason"]))
+    for d in report["drift"]:
+        _print("Stale line %s:%d: %s" % (d["file"], d["line"], d["why"]))
+    return 0
+
+
 def cmd_render(project, a):
     changed = render.render(project)
     _print("Changed: " + ", ".join(changed) if changed else "Up to date.")
@@ -179,6 +192,7 @@ def build_parser():
     ls.add_argument("--all", action="store_true", help="include retired and superseded rules")
     sub.add_parser("status", help="same as list")
     sub.add_parser("render", help="rewrite CLAUDE.md's block and rules files from ledger.json")
+    sub.add_parser("check", help="retire rules whose end condition is met; report stale rules and lines")
 
     vi = sub.add_parser("violation", help="the user pointed out that a rule was broken again")
     vi.add_argument("id")
@@ -200,7 +214,7 @@ def main(argv=None):
         a.all = False
     handler = {
         "add": cmd_add, "skip": cmd_skip, "list": cmd_list, "status": cmd_list,
-        "render": cmd_render, "forget": cmd_forget, "violation": cmd_violation,
+        "render": cmd_render, "forget": cmd_forget, "violation": cmd_violation, "check": cmd_check,
     }[a.cmd]
     try:
         return handler(project, a)
