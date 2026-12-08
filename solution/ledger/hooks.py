@@ -7,14 +7,14 @@ Claude Code always keeps working.
 import re
 import shlex
 
-from . import checks, enforce, imports, learn, match, redact, render, store
+from . import checks, enforce, imports, learn, match, redact, render, scope, store
 
 DONT_RETRY = ("If it is denied, don't retry: Ledger saves it automatically at the end of the turn. "
               "Never ask the user to run ledger commands.")
 USAGE = (
     "Ledger (project memory plugin) is active. When the user states a rule, decision or "
     "convention, even in passing, record it: `ledger add --text \"...\" --why \"...\" "
-    "[--who NAME] [--scope GLOB] [--until branch_merged:BRANCH]`. If their words were not a "
+    "[--who NAME] [--scope GLOB] [--when \"migrating\"] [--until branch_merged:BRANCH]`. If their words were not a "
     "rule, run `ledger skip --why \"...\"`. `ledger list` shows what is recorded. " + DONT_RETRY
 )
 # Once the Stop fallback had to save a rule, the ledger command is likely unavailable
@@ -48,6 +48,8 @@ def describe_full(rule):
         line += "; until: " + u
     if rule.get("scope"):
         line += "; applies to: " + ", ".join(rule["scope"])
+    if rule.get("moment"):
+        line += "; " + rule["moment"]
     sup = rule.get("supersedes_line")
     if sup:
         line += '; replaces %s line %d: "%s" - this newer rule wins' % (
@@ -137,7 +139,7 @@ def _check_report(project, quiet):
 # --- UserPromptSubmit ------------------------------------------------------------------
 
 
-def user_prompt_submit(inp, project):
+def _capture(inp, project):
     session = inp.get("session_id") or "default"
     prompt = inp.get("prompt") or ""
     cues = match.cue_sentences(prompt)
@@ -183,7 +185,8 @@ def user_prompt_submit(inp, project):
     msg = [
         'Ledger: the user\'s message states a rule or decision: "%s".' % stated,
         "Record it now with `ledger add --text \"<one short sentence>\" --why \"<their reason>\"`, "
-        "adding --scope GLOB if it is about certain paths, --until if they gave an end condition "
+        "adding --scope GLOB if it is about certain paths, --when \"<task or moment>\" if it only applies "
+        "at a moment (e.g. \"migrating\", \"before releasing\"), --until if they gave an end condition "
         "(e.g. branch_merged:NAME), --who if they named who decided.",
     ]
     sims = match.similar(" ".join(cues), store.active_rules(project))
@@ -198,6 +201,74 @@ def user_prompt_submit(inp, project):
             l["file"], l["line"], redact.redact(l["text"].strip()), l["line"]) for l in lines]
     msg.append("If it is not a rule after all, run `ledger skip --why \"...\"`. " + DONT_RETRY)
     return _context("UserPromptSubmit", "\n".join(msg))
+
+
+# --- Job 3: rules for this folder, task or moment, once per session ---------------------
+
+
+def _shown(state, session):
+    return set(state.get("shown", {}).get(session, []))
+
+
+def _mark_shown(project, session, ids):
+    with store.state_txn(project) as s:
+        shown = s.setdefault("shown", {})
+        cur = shown.setdefault(session, [])
+        cur += [i for i in ids if i not in cur]
+        if len(shown) > 20:
+            for old in list(shown)[:-20]:
+                del shown[old]
+
+
+def _inject(project, session, rules, heading):
+    """The context text for rules not yet shown this session, marking them shown."""
+    state = store.load_state(project)
+    fresh = [r for r in rules if r["id"] not in _shown(state, session)]
+    if not fresh:
+        return ""
+    _mark_shown(project, session, [r["id"] for r in fresh])
+    return "\n".join([heading] + [describe_full(r) for r in fresh])
+
+
+def _merge(out, event, extra):
+    if not extra:
+        return out
+    if not out:
+        return _context(event, extra)
+    hso = out.setdefault("hookSpecificOutput", {"hookEventName": event})
+    hso["additionalContext"] = (hso.get("additionalContext", "") + "\n" + extra).strip()
+    return out
+
+
+def user_prompt_submit(inp, project):
+    out = _capture(inp, project)
+    stems = scope.text_stems(inp.get("prompt") or "")
+    rules = [r for r in store.active_rules(project) if scope.matches(r, stems)]
+    extra = _inject(project, inp.get("session_id") or "default", rules,
+                    "Ledger: a rule applies to this task:") if rules else ""
+    return _merge(out, "UserPromptSubmit", extra)
+
+
+def _scoped_for_file(project, tool, rel):
+    """Path-scoped rules Claude Code's own rules files don't already cover: rules saved
+    from the user's words (no rules file yet), and any scoped rule on a Write that
+    creates a new file (the native rule may load only after the write)."""
+    import os
+    new_file = tool == "Write" and not os.path.exists(os.path.join(project, rel))
+    out = []
+    for r in store.active_rules(project):
+        if not r.get("scope") or r.get("site") == "inline":
+            continue
+        if not any(enforce.globmatch(rel, g) for g in r["scope"]):
+            continue
+        if r.get("capture") == "auto" or (new_file and render.renderable(r)):
+            out.append(r)
+    return out
+
+
+def _moment_rules(project, text):
+    stems = scope.text_stems(text)
+    return [r for r in store.active_rules(project) if scope.matches(r, stems)]
 
 
 # --- Stop -----------------------------------------------------------------------------
@@ -229,6 +300,9 @@ def stop(inp, project):
     for r in store.active_rules(project):
         if r.get("text") == fields["text"]:
             return None
+    moment, triggers = scope.extract_moment(fields["text"])
+    if triggers:
+        fields["moment"], fields["triggers"] = moment, triggers
     if match._CHANGE.search(fields["text"]):
         lines = match.similar_lines(fields["text"], project, threshold=0.3, limit=1)
         if lines:
@@ -305,18 +379,30 @@ def pre_tool_use(inp, project):
         rel = enforce.rel_path(project, ti.get("file_path") or ti.get("notebook_path"))
         if enforce.protected_path(rel) or enforce.edits_managed_block(project, tool, ti):
             return _deny(PROTECTED_REASON)
-    else:
-        return None
-    hits = enforce.matching_rules(project, tool, ti, store.active_rules(project))
-    if not hits:
+    elif tool != "Read":
         return None
     warnings = []
-    for r in hits:
-        n = enforce.count_violation(project, r["id"])
-        if n >= 2:
-            return _deny(enforce.deny_reason(r))
-        warnings.append(enforce.warning(r))
-    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "\n".join(warnings)}}
+    if tool != "Read":
+        for r in enforce.matching_rules(project, tool, ti, store.active_rules(project)):
+            n = enforce.count_violation(project, r["id"])
+            if n >= 2:
+                return _deny(enforce.deny_reason(r))
+            warnings.append(enforce.warning(r))
+    # Job 3: rules for this file or moment, once per session.
+    session = inp.get("session_id") or "default"
+    if tool == "Bash":
+        rules = _moment_rules(project, ti.get("command", ""))
+    else:
+        rel = enforce.rel_path(project, ti.get("file_path") or ti.get("notebook_path"))
+        rules = []
+        if rel:
+            rules = _scoped_for_file(project, tool, rel)
+            rules += [r for r in _moment_rules(project, rel) if r not in rules]
+    extra = _inject(project, session, rules, "Ledger: rules for what you are doing now:") if rules else ""
+    text = "\n".join([w for w in warnings] + ([extra] if extra else []))
+    if not text:
+        return None
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": text}}
 
 
 # --- PostToolUseFailure / PostToolUse (job 4) ------------------------------------------

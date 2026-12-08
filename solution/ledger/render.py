@@ -150,6 +150,8 @@ def render(project, data=None):
     data = data or store.load_ledger(project)
     active = [r for r in data["rules"] if renderable(r)]
     changed = []
-    _render_claude_md(project, [r for r in active if not r.get("scope")], changed)
+    # A rule tied to a moment ("when migrating") is brought up by the hooks at that moment;
+    # the CLAUDE.md block loads everywhere, so it does not go there.
+    _render_claude_md(project, [r for r in active if not r.get("scope") and not r.get("triggers")], changed)
     _render_rules_files(project, [r for r in active if r.get("scope")], changed)
     return changed

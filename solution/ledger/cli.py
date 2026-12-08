@@ -54,7 +54,15 @@ def cmd_add(project, a):
     enforce = None
     if a.edit_glob or a.bash_regex or a.instead:
         enforce = {"edit_glob": a.edit_glob, "bash_regex": a.bash_regex, "instead": a.instead}
+    moment = triggers = None
+    if a.when:
+        from . import scope
+        moment = a.when.strip()
+        moment = moment if moment.lower().startswith(("when", "before", "after", "while", "if", "during")) else "when " + moment
+        triggers = scope.moment_stems(a.when)
     rule = store.add_rule(project, {
+        "moment": moment,
+        "triggers": triggers,
         "text": a.text.strip(),
         "why": (a.why or "").strip(),
         "who": a.who,
@@ -234,6 +242,8 @@ def build_parser():
     add.add_argument("--who", help="who decided it, if the user named someone (default: git user)")
     add.add_argument("--scope", action="append", help="glob of paths it applies to (repeatable)")
     add.add_argument("--until", help="end condition: branch_merged:NAME, path_exists:P, path_missing:P, date:YYYY-MM-DD, or free text")
+    add.add_argument("--when", help="the task or moment it applies to, e.g. \"migrating\" or \"before releasing\" "
+                                    "(brought up only then, not loaded everywhere)")
     add.add_argument("--refs", action="append", help="path or command the rule depends on (repeatable)")
     add.add_argument("--edit-glob", help="block edits to these paths when the rule is broken again")
     add.add_argument("--bash-regex", help="block commands matching this regex when the rule is broken again")

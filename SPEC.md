@@ -108,6 +108,14 @@ Counters are not in `ledger.json`. They live in `state.json` under the rule id: 
 - `ledger check` runs every check, updates statuses, re-renders and prints a short report.
 - `ledger status`, `ledger list --path P`, `ledger forget ID`.
 
+## Task and moment scope (job 3, `scope.py`)
+
+A rule can carry a moment: `ledger add --when "migrating"`. The Stop fallback extracts one from wording like "when migrating this", "before releasing", "when writing migrations", "whenever you deploy" or "if you touch the payment code". Moments made only of generic words ("when you're done") are skipped. The moment's specific words become stems (`migrating/migration/migrations/migrate -> migrat`, `committing -> commit`, `payment -> pay`; generic actions like write/add/touch are dropped when something more specific is there).
+
+- The stems are matched against the user's prompt (UserPromptSubmit), Bash commands (`python manage.py migrate`) and file paths (`db/migrations/...`), and the rule is injected **once per session** at that moment.
+- A moment rule without a path scope is **not** rendered into the CLAUDE.md block, which loads everywhere. With a path scope it goes into the rules file as usual.
+- Trade-off, by decision: auto-saved rules are still shown in full at every SessionStart (job 1 recall) until refined.
+
 ## Capture: making `ledger add` actually happen (jobs 1, 4, 5)
 
 A nudge alone is easy for Claude to ignore, so a code check backs it up.
@@ -142,7 +150,7 @@ A nudge alone is easy for Claude to ignore, so a code check backs it up.
 |---|---|---|
 | `SessionStart` | Runs `ledger check` and the conservative import. Always injects a short usage note (2 lines: Ledger exists, `ledger add` / `ledger learn`), plus the full text of every auto-saved rule not yet refined (what, why, who, when), plus, only when there is something to say: rules retired since last session and why, stale instructions needing confirmation, newly imported rules. Max ~10 lines. | 1, 2 |
 | `UserPromptSubmit` | Strong cue patterns, as above. Also records whether the prompt asks to forget or remove a rule (for `ledger forget`). | 1, 5, 6 |
-| `PreToolUse` (Edit, Write, Read) | Injects active rules whose scope matches `tool_input.file_path`, **only the first time each rule applies in a session** (tracked in `state.json`), because the native `.claude/rules` load would otherwise repeat it. This mainly covers a `Write` to a new file, which may receive the native rule only after it is written. Then enforcement (below). Denies Claude's own Edit and Write on `.claude/ledger/**`. | 3, 6 |
+| `PreToolUse` (Edit, Write, Read) | Job 3, built. Injects path-scoped rules that Claude Code's own rules files don't already cover: auto-saved rules (no rules file yet), and any scoped rule on a `Write` that creates a new file (the native rule may load only after the write). Also moment rules whose triggers match the file path (`db/migrations/002.sql` matches "when migrating"). **Each rule at most once per session** (`state.shown`). Then enforcement (below). Denies Claude's own Edit and Write on Ledger's files. | 3, 6 |
 | `PreToolUse` (Bash) | Allows the plugin's own `ledger` commands so they don't prompt where the hook's allow is honoured (nothing depends on it: see the Stop fallback). Denies `ledger forget` unless the user's latest prompt asked to forget or remove a rule. Matches `bash_regex` rules and failure lessons: enforcement below. | 4, 6 |
 | `PostToolUseFailure` (Bash) | Job 4, built in `learn.py`. Only **wrong-way** failures count (exit 127, command not found, missing script, no make target, unknown command/option, missing module, no such file); a test run that fails because tests fail is ignored. Saves the command and the first error line (redacted) to `pending.json` (last 20). Tells Claude the project likely does it differently and that Ledger saves the lesson automatically when a working command follows (`ledger learn` adds the reason; quiet mode asks for nothing). The same wrong-way failure in two sessions, with no fix known, becomes an auto lesson that is shown at session start but not blocked. | 4 |
 | `PostToolUse` (Bash) | If an unresolved wrong-way failure from this session exists and this successful command does the same job differently (same purpose word or program like test/build/install/pytest, or the same arguments with another program such as `python` → `python3`; not just the same command with more flags), it saves the lesson "Use `works`, not `failed`" with the error as the why, renders it (native recall next session), and counts the failure as the first violation. A repeat of the failing command is then denied straight away with "Use `works` instead". | 4 |
