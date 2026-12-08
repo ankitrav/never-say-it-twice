@@ -74,21 +74,18 @@ def _slug(glob):
     return s or "all"
 
 
-def _read(path):
+def _write_if_changed(project, path, text, changed, eol="\n"):
     try:
-        with open(path, encoding="utf-8") as f:
-            return f.read()
-    except OSError:
-        return None
-
-
-def _write_if_changed(project, path, text, changed):
-    if _read(path) == text:
+        current, _ = store.read_doc(path)
+    except store.NotText:
+        return
+    if current == text:
         return
     d = os.path.dirname(path)
     if not os.path.isdir(d):
         os.makedirs(d)
-    store.write_raw(path, text)  # Ledger's lines are redacted when built; the person's text stays as is
+    # Ledger's lines are redacted when built; the person's text stays as is, line ends included.
+    store.write_doc(path, text, eol)
     changed.append(os.path.relpath(path, project))
 
 
@@ -96,7 +93,10 @@ def _render_claude_md(project, rules, changed):
     red = redact.Redactor(project)
     lines = [red.text(rule_line(r)) for r in rules][-MAX_BLOCK_LINES:]
     path = claude_md_path(project)
-    current = _read(path)
+    try:
+        current, eol = store.read_doc(path)
+    except store.NotText:
+        return  # not UTF-8: never rewritten; SessionStart shows these rules instead
     if current is None and not lines:
         return
     current = current or ""
@@ -104,17 +104,26 @@ def _render_claude_md(project, rules, changed):
     if not lines:
         if existing is None:
             return  # nothing of ours in the file: leave it byte for byte
-        new = _BLOCK_RE.sub("\n", current, count=1).rstrip("\n")
-        new = new + "\n" if new else ""
+        # Take out the block and the one blank line Ledger put before it; nothing else.
+        start = current.index(START)
+        end = current.index(END, start) + len(END)
+        before, after = current[:start], current[end:]
+        if after.startswith("\n"):
+            after = after[1:]
+        if before.endswith("\n\n"):
+            before = before[:-1]
+        new = before + after
     else:
         block = START + "\n" + HEADER + "\n" + "\n".join(lines) + "\n" + END + "\n"
         if existing is not None:
             # Update the block where it is, so the person's layout and the diff stay minimal.
             new = _BLOCK_RE.sub(lambda m: ("\n\n" if m.start() > 0 else "") + block, current, count=1)
         else:
-            base = current.rstrip("\n")
-            new = (base + "\n\n" if base else "") + block
-    _write_if_changed(project, path, new, changed)
+            # Append after the person's text, keeping it byte for byte (only a missing final
+            # newline is added), with one blank line before the block.
+            base = current if not current or current.endswith("\n") else current + "\n"
+            new = base + ("\n" if base else "") + block  # always exactly one blank line: removable
+    _write_if_changed(project, path, new, changed, eol)
 
 
 def _render_rules_files(project, rules, changed):

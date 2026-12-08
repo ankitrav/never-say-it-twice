@@ -197,6 +197,24 @@ class EnvFiles(unittest.TestCase):
         for v in ("plainwebhookvalue99", "quotedsalt77", "nestedvalue55"):
             self.assertNotIn(v, out)
 
+    def test_deeply_nested_env_files_and_short_secret_names(self):
+        # Independent review: a monorepo's apps/web/.env was never read, and E2E_PASS2 /
+        # ADMIN_PW were not seen as secret names.
+        os.makedirs(os.path.join(self.dir, "apps", "web"))
+        with open(os.path.join(self.dir, "apps", "web", ".env"), "w") as f:
+            f.write("E2E_PASS=bluehorsebatterystaple\nE2E_PASS2=greenhorsebatterystaple\nADMIN_PW=redhorsebattery\n")
+        os.makedirs(os.path.join(self.dir, "node_modules", "x"))
+        with open(os.path.join(self.dir, "node_modules", "x", ".env"), "w") as f:
+            f.write("SOME_SECRET=notreadfromnodemodules\n")
+        r = R.Redactor(self.dir)
+        out = r.text("log in as admin with bluehorsebatterystaple, greenhorsebatterystaple or redhorsebattery")
+        for v in ("bluehorsebatterystaple", "greenhorsebatterystaple", "redhorsebattery"):
+            self.assertNotIn(v, out)
+        for name in ("E2E_PASS2", "DB_PASS1", "ADMIN_PW", "pw"):
+            self.assertTrue(R.is_secret_name(name), name)
+        for name in ("POWER", "PATHWAY", "SPAWN", "PASSAGE"):
+            self.assertFalse(R.is_secret_name(name), name)
+
     def test_secret_named_env_value_redacted(self):
         r = R.Redactor(self.dir)
         self.assertNotIn("hunter2!x", r.text("log in with hunter2!x first"))

@@ -45,7 +45,7 @@ _TOKENS = [
 # --- 2. Named values ---------------------------------------------------------
 
 _SECRET_PARTS = {
-    "key", "secret", "token", "passwd", "password", "pwd", "pass", "auth",
+    "key", "secret", "token", "passwd", "password", "pwd", "pw", "pass", "auth",
     "authorization", "credential", "credentials", "apikey", "passphrase",
     "salt", "dsn", "cookie", "privatekey", "accesskey", "secretkey",
 }
@@ -93,6 +93,7 @@ def is_secret_name(name):
     if not name:
         return False
     parts = [p.lower() for p in re.split(r"[_\-.\s]+", _CAMEL.sub("_", name)) if p]
+    parts += [p.rstrip("0123456789") for p in parts]  # E2E_PASS2, DB_PASS1
     if any(p in _SECRET_PARTS for p in parts):
         return True
     low = name.lower().replace("_", "").replace("-", "")
@@ -187,7 +188,7 @@ _HARMLESS = {
     "localhost", "debug", "info", "warn", "warning", "error",
 }
 _ENV_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.\-]*)\s*=\s*(.*)$")
-_SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build"}
+_SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", "target", "vendor", ".next", "coverage"}
 
 
 _PLAIN_URL = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*://[^@\s]*$")
@@ -224,29 +225,32 @@ def _parse_env_value(raw):
     return re.split(r"\s+#", raw, maxsplit=1)[0].strip()
 
 
+ENV_DEPTH = 4         # apps/web/.env in a monorepo is three folders down
+ENV_MAX_DIRS = 2000   # keep hooks fast on huge trees
+
+
 def _env_files(project_dir):
+    """.env* files in the project, up to ENV_DEPTH folders down, skipping dependency,
+    build and hidden folders."""
     found = []
-    try:
-        top = os.listdir(project_dir)
-    except OSError:
+    if not project_dir or not os.path.isdir(project_dir):
         return found
-    for name in top:
-        path = os.path.join(project_dir, name)
-        if name.startswith(".env") and os.path.isfile(path):
-            found.append(path)
-        elif os.path.isdir(path) and name not in _SKIP_DIRS and not name.startswith("."):
-            try:
-                for sub in os.listdir(path):
-                    subpath = os.path.join(path, sub)
-                    if sub.startswith(".env") and os.path.isfile(subpath):
-                        found.append(subpath)
-            except OSError:
-                pass
+    root_depth = project_dir.rstrip(os.sep).count(os.sep)
+    seen = 0
+    for d, dirs, files in os.walk(project_dir):
+        seen += 1
+        if seen > ENV_MAX_DIRS:
+            break
+        found += [os.path.join(d, f) for f in files if f.startswith(".env")]
+        if d.rstrip(os.sep).count(os.sep) - root_depth >= ENV_DEPTH:
+            dirs[:] = []
+        else:
+            dirs[:] = [x for x in dirs if x not in _SKIP_DIRS and not x.startswith(".")]
     return found
 
 
 def env_file_values(project_dir):
-    """Values worth redacting from the project's .env* files (top level and one folder down)."""
+    """Values worth redacting from the project's .env* files (up to ENV_DEPTH folders down)."""
     values = set()
     if not project_dir:
         return values

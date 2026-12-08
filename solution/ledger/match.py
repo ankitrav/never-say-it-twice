@@ -8,7 +8,7 @@ import os
 import re
 import subprocess
 
-from . import gitinfo
+from . import gitinfo, store
 
 _FLAGS = re.IGNORECASE
 
@@ -305,10 +305,10 @@ def person_lines(project):
     path = render.claude_md_path(project)
     rel = os.path.relpath(path, project)
     try:
-        with open(path, encoding="utf-8") as f:
-            lines = f.read().splitlines()
-    except OSError:
-        return []
+        text, _ = store.read_doc(path)
+    except store.NotText:
+        return []  # its lines can't be rewritten safely, so don't point at them
+    lines = (text or "").split("\n")
     out, in_block, in_fence = [], False, False
     for n, line in enumerate(lines, 1):
         if render.START in line:

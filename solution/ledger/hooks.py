@@ -4,6 +4,7 @@ folder, and returns the JSON to print, or None to print nothing.
 hookmain.py wraps every call: any error means no output and exit 0, so
 Claude Code always keeps working.
 """
+import os
 import re
 import shlex
 
@@ -68,8 +69,8 @@ def session_start(inp, project):
     quiet = auto_mode(store.load_state(project))
     parts = [AUTO_USAGE if quiet else USAGE]
     if added:
-        parts.append("Ledger now enforces %d %s from CLAUDE.md (a warning the first time it is broken, "
-                     "then a block):" % (len(added), "rule" if len(added) == 1 else "rules"))
+        parts.append("Ledger now enforces %d %s from CLAUDE.md (the user is asked the first time one is broken, "
+                     "then it is blocked):" % (len(added), "rule" if len(added) == 1 else "rules"))
         parts += ["- line %d: %s" % (r["source"]["line"], r["text"]) for r in added]
     if retired:
         parts.append("No longer enforced, because the line left CLAUDE.md: " +
@@ -87,6 +88,14 @@ def session_start(inp, project):
             "`ledger add --replaces ID --text ... --why ...` (keep who said it with --who). " + DONT_RETRY)
     if auto:
         parts += [describe_full(r) for r in auto[-MAX_AUTO_SHOWN:]]
+    md = render.claude_md_path(project)
+    if os.path.exists(md) and not store.is_text(md):
+        # Ledger never rewrites a file it can't decode, so its project-wide rules come from here.
+        block = [r for r in data["rules"] if render.renderable(r) and not r.get("scope")
+                 and not r.get("triggers")]
+        if block:
+            parts.append("Agreed rules (CLAUDE.md is not UTF-8, so Ledger keeps them here):")
+            parts += [describe_full(r) for r in block[-MAX_AUTO_SHOWN:]]
     return _context("SessionStart", "\n".join(parts))
 
 
@@ -353,7 +362,6 @@ def _ledger_subcommand(cmd):
     return parts[1] if len(parts) > 1 else ""
 
 
-_QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"")
 
 PROTECTED_REASON = ("Ledger's own files are changed only through the `ledger` command "
                     "(`ledger add --replaces ID` to update a rule; `ledger forget ID` only when the user asks).")
@@ -372,10 +380,8 @@ def pre_tool_use(inp, project):
                              "asked to forget it. Ask them first.")
             return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
                                            "permissionDecisionReason": "Ledger's own command"}}
-        if enforce.bash_touches_ledger_files(cmd):
+        if enforce.bash_touches_ledger_files(cmd, project):
             return _deny(PROTECTED_REASON)
-        # Quoted text (commit messages, echo) is not a command being run.
-        ti = dict(ti, command=_QUOTED.sub("''", cmd))
     elif tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         rel = enforce.rel_path(project, ti.get("file_path") or ti.get("notebook_path"))
         if enforce.protected_path(rel) or enforce.edits_managed_block(project, tool, ti):

@@ -136,8 +136,8 @@ def sync(project):
     path = render.claude_md_path(project)
     rel = os.path.relpath(path, project)
     try:
-        with open(path, encoding="utf-8") as f:
-            text = f.read()
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read().replace("\r\n", "\n")
     except OSError:
         text = ""
     parsed = {}

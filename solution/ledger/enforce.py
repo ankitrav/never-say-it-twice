@@ -85,13 +85,9 @@ def matching_rules(project, tool_name, tool_input, rules):
         if tool_name == "Bash":
             rx = e.get("bash_regex")
             cmd = (tool_input or {}).get("command", "")
-            if rx and cmd:
-                try:
-                    if re.search(rx, cmd):
-                        hits.append(r)
-                        continue
-                except re.error:
-                    pass
+            if rx and cmd and runs_command(cmd, rx):
+                hits.append(r)
+                continue
             if _globs(e) and cmd and bash_writes_to(project, cmd, _globs(e)):
                 hits.append(r)
         elif tool_name in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
@@ -102,20 +98,13 @@ def matching_rules(project, tool_name, tool_input, rules):
 
 
 def bash_writes_to(project, cmd, globs):
-    """A Bash command that is not read-only and names a path an edit rule protects
-    (sed -i, cp, mv, rm, > ...), so an edit rule can't be dodged through the shell."""
-    if _read_only(cmd):
-        return False
-    for seg in _segments(cmd) or []:
-        for tok in seg[1:]:
-            if tok.startswith("-") or "/" not in tok and "." not in tok:
-                continue
-            rel = rel_path(project, tok)
-            if not rel:
-                continue
-            for g in globs:
-                if globmatch(rel, g) or g.startswith(rel.rstrip("/") + "/"):
-                    return True
+    """A Bash command that really writes to a path an edit rule protects (a redirect into
+    it, cp/mv/rm/tee/touch/sed -i on it, git checkout of it), so an edit rule can't be
+    dodged through the shell. Reading, searching or running code there is not a write."""
+    for rel in written_paths(project, cmd) or []:
+        for g in globs:
+            if _covers(rel, g):
+                return True
     return False
 
 
@@ -203,25 +192,158 @@ def _segments(cmd):
     return segs
 
 
-def _read_only(cmd):
-    if ">" in cmd:
-        return False
-    segs = _segments(cmd)
-    if not segs:
-        return False
-    for seg in segs:
-        head = os.path.basename(seg[0])
-        if head == "git":
-            if len(seg) < 2 or seg[1] not in READ_ONLY_GIT:
-                return False
-        elif head not in READ_ONLY:
+# --- reading a shell command ------------------------------------------------------------
+# A wrong block is worse than a missed one, so a command counts as writing a path only when
+# it plainly does. Heredoc bodies and quoted text are data, not commands.
+
+_HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1([^\n]*)\n(?:.*?\n)??[ \t]*\2[ \t]*(?=\n|$)", re.S)
+_QUOTED_TEXT = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"")
+_PIECES = re.compile(r"\s*(?:;|&&|\|\||\|&?|&(?!>)|\n)\s*")
+_WRAPPERS = {"sudo", "env", "nohup", "time", "exec", "nice", "xargs", "doas"}
+# Tools that only look: a forbidden command named after them is an argument, not a run.
+READING = {"cat", "less", "more", "head", "tail", "grep", "egrep", "fgrep", "rg", "ag", "ack", "ls", "jq",
+           "wc", "diff", "file", "stat", "bat", "sort", "uniq", "cut", "which", "type", "command", "whereis",
+           "man", "echo", "printf", "find", "tree", "realpath", "dirname", "basename", "true", "test", "["}
+_WRITE_ANY = {"rm", "rmdir", "unlink", "touch", "truncate", "tee", "chmod", "chown", "shred", "mkdir"}
+_WRITE_LAST = {"cp", "install", "rsync", "ln", "scp"}
+_GIT_WRITES = {"checkout", "restore", "rm", "mv", "reset", "clean", "apply"}
+_INTERPRETERS = {"python", "python3", "node", "ruby", "perl", "sh", "bash", "zsh", "php", "deno"}
+_REDIR_OUT = {">", ">>", ">|", "&>", "&>>"}
+_REDIR_OTHER = {"<", "<<", "<<<", "<&", ">&", "<>"}
+
+
+def strip_heredocs(cmd):
+    return _HEREDOC.sub(lambda m: "<<" + m.group(2) + m.group(3), cmd or "")
+
+
+def _head(words):
+    i = 0
+    while i < len(words) and (re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[i]) or
+                              os.path.basename(words[i]) in _WRAPPERS):
+        i += 1
+    return (os.path.basename(words[i]), words[i + 1:]) if i < len(words) else ("", [])
+
+
+def runs_command(cmd, rx):
+    """Does cmd run the command rx describes? Checked per part of the command, with quoted
+    text and heredoc bodies removed, skipping parts that only read (`which npm`, `grep npm`)."""
+    text = _QUOTED_TEXT.sub("''", strip_heredocs(cmd))
+    for piece in _PIECES.split(text):
+        head, _ = _head(piece.split())
+        if not head or head in READING:
+            continue
+        try:
+            if re.search(rx, piece):
+                return True
+        except re.error:
             return False
-    return True
+    return False
 
 
-def bash_touches_ledger_files(cmd):
-    """A Bash command that would change Ledger's own files (reads are fine)."""
-    return bool(cmd) and bool(LEDGER_PATH_RE.search(cmd)) and not _read_only(cmd)
+def _segments(cmd):
+    try:
+        lex = shlex.shlex(strip_heredocs(cmd), posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        tokens = list(lex)
+    except ValueError:
+        return None
+    segs, cur = [], []
+    for t in tokens:
+        if t in (";", "&&", "||", "|", "&", "|&", "(", ")"):
+            if cur:
+                segs.append(cur)
+            cur = []
+        else:
+            cur.append(t)
+    if cur:
+        segs.append(cur)
+    return segs
+
+
+def _split_redirects(seg):
+    """(words, files written by > or >>) for one part of a command."""
+    words, targets, i = [], [], 0
+    while i < len(seg):
+        t = seg[i]
+        nxt = seg[i + 1] if i + 1 < len(seg) else ""
+        if t.isdigit() and (nxt in _REDIR_OUT or nxt in _REDIR_OTHER):
+            i += 1
+            continue
+        if t in _REDIR_OUT:
+            if nxt and not nxt.startswith("&") and nxt != "/dev/null":
+                targets.append(nxt)
+            i += 2
+            continue
+        if t in _REDIR_OTHER:
+            i += 2
+            continue
+        words.append(t)
+        i += 1
+    return words, targets
+
+
+def written_paths(project, cmd):
+    """Project-relative paths a command writes, or None if it can't be read (unbalanced
+    quotes). An interpreter running inline code gives the marker "<inline>" plus any path
+    named in that code."""
+    segs = _segments(cmd)
+    if segs is None:
+        return None
+    out, cwd = [], ""
+    for seg in segs:
+        words, paths = _split_redirects(seg)
+        head, args = _head(words)
+        opts = [a for a in args if a.startswith("-")]
+        plain = [a for a in args if not a.startswith("-")]
+        if head == "cd":
+            cwd = os.path.join(cwd, plain[0]) if plain and not os.path.isabs(plain[0]) else (plain[0] if plain else "")
+            continue
+        if head in _WRITE_ANY:
+            paths += plain
+        elif head == "mv":
+            paths += plain  # the source goes away too
+        elif head in _WRITE_LAST:
+            paths += plain[-1:]
+        elif head in ("sed", "perl") and any(o.startswith("-i") or o.startswith("--in-place") for o in opts):
+            paths += plain
+        elif head == "git" and plain and plain[0] in _GIT_WRITES:
+            paths += [a for a in plain[1:]]
+        elif head == "find" and ("-delete" in args or any(a in ("rm", "mv", "sed") for a in args)):
+            paths += [a for a in plain if not a.startswith(("*", "{"))][:1]
+        elif head == "dd":
+            paths += [a[3:] for a in args if a.startswith("of=")]
+        elif head in _INTERPRETERS and any(o in ("-c", "-e") for o in opts):
+            out.append("<inline>")
+            paths += [m.group(0).strip("'\"(=") for m in LEDGER_PATH_RE.finditer(" ".join(args))]
+        for p in paths:
+            rel = rel_path(project, p if os.path.isabs(p) else os.path.join(cwd, p))
+            if rel:
+                out.append(rel)
+    return out
+
+
+def _covers(rel, glob):
+    """Writing rel touches glob: rel matches it, or rel is a folder above it (rm -rf src)."""
+    if rel in (".", ""):
+        return True
+    return globmatch(rel, glob) or glob.startswith(rel.rstrip("/") + "/")
+
+
+def bash_touches_ledger_files(cmd, project="."):
+    """A Bash command that would change Ledger's own files. Reading them, `git add` and
+    `git diff` are fine. A command that can't be read and names them is refused."""
+    mentions = bool(cmd) and bool(LEDGER_PATH_RE.search(cmd))
+    paths = written_paths(project, cmd)
+    if paths is None:
+        return mentions
+    for rel in paths:
+        if rel == "<inline>":
+            continue
+        if protected_path(rel) or _covers(rel, ".claude/ledger/**") or _covers(rel, ".claude/rules/ledger-x.md"):
+            return True
+    if "<inline>" in paths and mentions:
+        return True
+    return False
 
 
 def protected_path(rel):
@@ -231,7 +353,7 @@ def protected_path(rel):
 
 def _block_span(project, rel):
     try:
-        with open(os.path.join(project, rel), encoding="utf-8") as f:
+        with open(os.path.join(project, rel), encoding="utf-8", errors="replace") as f:
             text = f.read()
     except OSError:
         return None, None

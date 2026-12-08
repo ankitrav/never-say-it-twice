@@ -66,6 +66,7 @@ Every write shows the exact line added or removed, so you always see the change 
 
 - A rule is enforced only if it has a pattern: a path glob for edits, or a command at a command boundary (`npm test` matches `cd api && npm test`, not `pnpm test`; quoted text such as commit messages is ignored).
 - First break: Claude Code asks you, showing the rule, who set it, when and why. Second break: denied, with a reason like `Blocked by Ledger: rule r2 "Use make test, not npm test" (Ankit, 2026-12-08) has been broken before. Why: the Makefile sets the test env. Instead: Use make test instead.` You restating a rule counts as a break.
+- Only real writes and real runs count. `grep`, `cat`, `find`, `git diff`, `git add`, running tests or `which npm` near a rule are never blocked. A redirect into the path, `cp`/`mv`/`rm`/`tee`/`touch`/`sed -i` on it, or actually running the forbidden command is. Quoted text and heredoc bodies are treated as text.
 - If Claude keeps retrying, from the third block in a session it is told to stop, not to look for a way around, and to ask you whether the rule still applies. Writing to a protected path through Bash (`sed -i`, `cp`, `>`) counts as an edit.
 - A lesson from a failure blocks the failing command straight away, because the failure was the first time.
 - From your CLAUDE.md, only lines like ``Use `X` instead of `Y` ``, ``Never run `Y` `` and ``Don't edit `path/` `` are enforced, and only when unconditional. "Don't run `deploy.sh` without asking" is not, because a block can't know whether you asked. A wrong block is worse than a missed one.
@@ -108,7 +109,7 @@ ledger show [--all] [ID]     ledger list [--all]          ledger render         
 ## Tests
 
 ```
-solution/tests/run                              # 198 unit and hook tests, on Python 3.9 and a newer python3
+solution/tests/run                              # 210 unit and hook tests, on Python 3.9 and a newer python3
 solution/tests/scenarios/run [normal|denied]    # all scenarios through real Claude, the way try-plugin runs it
 solution/tests/scenarios/job3.sh denied         # or one scenario on its own
 ```

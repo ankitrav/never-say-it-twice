@@ -85,3 +85,14 @@ class StoreTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ErrorLog(unittest.TestCase):
+    def test_error_log_hides_project_env_values(self):
+        from helpers import ScratchRepo
+        repo = ScratchRepo({".env": "DB_PASSWORD=plainpassword99\n"})
+        try:
+            store.log_error(repo.dir, "test", ValueError("login failed with plainpassword99"))
+            self.assertNotIn("plainpassword99", repo.read(".claude/ledger/errors.log"))
+        finally:
+            repo.cleanup()

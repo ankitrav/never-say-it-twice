@@ -187,3 +187,59 @@ class SelfProtection(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ShellReading(unittest.TestCase):
+    """Found by an independent review: harmless commands were asked or denied. A command
+    counts only if it really writes to a protected path or runs the forbidden command."""
+    GLOBS = ["src/legacy/**"]
+
+    def setUp(self):
+        self.repo = ScratchRepo({"src/legacy/a.py": "x\n", "src/app.py": "y\n"}, user="Ankit")
+        self.p = self.repo.dir
+
+    def tearDown(self):
+        self.repo.cleanup()
+
+    def writes(self, cmd):
+        return enforce.bash_writes_to(self.p, cmd, self.GLOBS)
+
+    def test_reads_are_not_writes(self):
+        for cmd in ["grep -rn foo src/legacy/ 2>/dev/null", 'find src/legacy -name "*.py"',
+                    "python -m pytest tests/ src/", "cd src/legacy && ls", "cat src/legacy/a.py | wc -l",
+                    "cp src/legacy/a.py /tmp/a.py", "git diff src/legacy 2>&1 | head", "git add src/legacy/a.py",
+                    "python3 src/legacy/a.py > /tmp/out.txt", "ls src/legacy >/dev/null 2>&1"]:
+            self.assertFalse(self.writes(cmd), cmd)
+
+    def test_real_writes_are_writes(self):
+        for cmd in ["sed -i '' 's/1/2/' src/legacy/a.py", "cp /tmp/x.py src/legacy/a.py", "rm -rf src/legacy",
+                    "echo hi > src/legacy/a.py", "echo hi >> src/legacy/new.py", "mv src/legacy/a.py src/a.py",
+                    "cat > src/legacy/b.py <<'EOF'\nprint(1)\nEOF", "tee src/legacy/c.py < /tmp/x",
+                    "git checkout -- src/legacy/a.py", "cd src/legacy && rm a.py", "rm -rf src",
+                    "touch src/legacy/d.py", "find src/legacy -name '*.pyc' -delete"]:
+            self.assertTrue(self.writes(cmd), cmd)
+
+    def test_command_rule_skips_reading_tools_and_text(self):
+        rx = r"(?:^|[\s;&|(])npm(?=$|[\s;&|)])"
+        rule = {"id": "r1", "status": "active", "enforce": {"bash_regex": rx}}
+        hit = lambda c: bool(enforce.matching_rules(self.p, "Bash", {"command": c}, [rule]))
+        for cmd in ["grep -rn npm package.json", "which npm", "command -v npm", "echo use npm here",
+                    "git commit -m 'stop using npm'", "cat > README.md <<'EOF'\nRun npm install first.\nEOF",
+                    "rg npm docs/"]:
+            self.assertFalse(hit(cmd), cmd)
+        for cmd in ["npm install", "cd web && npm install", "npm install 2>&1 | tail -5", "FOO=1 npm ci",
+                    "sudo npm i -g x"]:
+            self.assertTrue(hit(cmd), cmd)
+
+    def test_ledger_files_reads_allowed_writes_denied(self):
+        t = enforce.bash_touches_ledger_files
+        for cmd in ["git add .claude/ledger/ledger.json", 'git commit -m "update .claude/ledger rules"',
+                    "cat .claude/ledger/ledger.json | python3 -m json.tool", "git diff .claude/ledger/ 2>&1",
+                    "ls .claude/ledger"]:
+            self.assertFalse(t(cmd), cmd)
+        for cmd in ["rm .claude/ledger/state.json", "echo {} > .claude/ledger/ledger.json",
+                    "sed -i '' 's/active/retired/' .claude/ledger/ledger.json", "rm -rf .claude",
+                    "python3 -c \"open('.claude/ledger/ledger.json','w').write('{}')\"",
+                    "git checkout .claude/ledger/ledger.json", "cp /tmp/x .claude/rules/ledger-src.md",
+                    "echo 'unbalanced > .claude/ledger/ledger.json"]:
+            self.assertTrue(t(cmd), cmd)

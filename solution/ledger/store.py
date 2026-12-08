@@ -80,11 +80,46 @@ def locked(project):
             os.close(fd)
 
 
+class NotText(Exception):
+    """The person's file is not UTF-8: Ledger reads around it and never rewrites it."""
+
+
+def read_doc(path):
+    """The person's text file as (text with "\n" line ends, the file's own line end).
+    (None, "\n") if missing. Raises NotText if it is not UTF-8. Lines are always counted
+    with text.split("\n"), so line numbers agree everywhere."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError:
+        return None, "\n"
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise NotText(path)
+    if "\r\n" in text and text.count("\r\n") == text.count("\n"):
+        return text.replace("\r\n", "\n"), "\r\n"
+    return text, "\n"
+
+
+def write_doc(path, text, eol="\n"):
+    """Write text back with the file's own line ends."""
+    _atomic_write(path, text.replace("\n", eol) if eol != "\n" else text)
+
+
+def is_text(path):
+    try:
+        read_doc(path)
+        return True
+    except NotText:
+        return False
+
+
 def _atomic_write(path, text):
     d = os.path.dirname(path)
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".tmp-", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             f.write(text)
         os.replace(tmp, path)
     except Exception:
@@ -99,12 +134,6 @@ def write_text(project, path, text, redactor=None):
     """Redact, then write atomically. The single gate for every file Ledger writes."""
     r = redactor or redact.Redactor(project)
     _atomic_write(path, r.text(text))
-
-
-def write_raw(path, text):
-    """Write a file whose Ledger-made parts were already redacted, leaving the
-    person's own text (e.g. the rest of CLAUDE.md) exactly as it was."""
-    _atomic_write(path, text)
 
 
 def _write_json(project, name, obj, redactor=None):
@@ -259,7 +288,7 @@ def log_error(project, where, exc):
     try:
         _ensure_dir(project)
         path = ledger_path(project, "errors.log")
-        line = redact.redact("%s %s: %r\n" % (now_iso(), where, exc))
+        line = redact.Redactor(project).text("%s %s: %r\n" % (now_iso(), where, exc))
         old = ""
         if os.path.exists(path):
             with open(path, encoding="utf-8", errors="replace") as f:

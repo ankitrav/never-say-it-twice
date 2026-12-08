@@ -76,6 +76,12 @@ def cmd_add(project, a):
     old_rule = store.get_rule(project, a.replaces) if a.replaces else None
     render.render(project)
     store.mark_handled(project)
+    md = render.claude_md_path(project)
+    if os.path.exists(md) and not store.is_text(md):
+        _print("Saved %s: %s\n%s is not UTF-8, so Ledger left it alone; the rule is kept in "
+               ".claude/ledger/ledger.json and shown at every session start." % (
+                   rule["id"], rule["text"], os.path.relpath(md, project)))
+        return 0
     msg = ["Saved %s: %s%s" % (rule["id"], rule["text"], " (replaces %s)" % a.replaces if a.replaces else "")]
     # Show the exact change, so the person sees what they are accepting.
     where = render.location(project, rule)
@@ -105,9 +111,12 @@ def _add_replacing_line(project, a):
         _print("ledger: %s line %d is not one of the person's instruction lines (blank, heading, "
                "Ledger's block or out of range). Nothing changed." % (rel, n))
         return 2
-    with open(md, encoding="utf-8") as f:
-        text = f.read()
-    lines = text.split("\n")
+    try:
+        text, eol = store.read_doc(md)
+    except store.NotText:
+        _print("ledger: %s is not UTF-8, so Ledger does not rewrite it. Nothing changed." % rel)
+        return 2
+    lines = (text or "").split("\n")
     old = lines[n - 1]
     m = _MARKER.match(old)
     marker = m.group(1) if m else ""
@@ -124,7 +133,7 @@ def _add_replacing_line(project, a):
                                         replaced_lines=[{"file": rel, "line": n, "text": old, "when": now}],
                                         source={"file": rel, "line": n, "text": new_line}))
     lines[n - 1] = new_line
-    store.write_raw(md, "\n".join(lines))
+    store.write_doc(md, "\n".join(lines), eol)
     store.mark_handled(project)
     _print("Saved %s and rewrote %s line %d in place.\n  was: %s\n  now: %s" % (rule["id"], rel, n, old.strip(), new_line.strip()))
     return 0
