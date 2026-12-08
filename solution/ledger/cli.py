@@ -162,6 +162,12 @@ def cmd_list(project, a):
     return 0
 
 
+def cmd_show(project, a):
+    from . import report
+    _print(report.show(project, show_all=a.all, rule_id=a.id))
+    return 0
+
+
 def cmd_learn(project, a):
     from . import learn
     rule = learn.save_lesson(project, a.failed.strip(), a.works.strip(),
@@ -275,6 +281,10 @@ def build_parser():
     ls = sub.add_parser("list", help="show active rules")
     ls.add_argument("--all", action="store_true", help="include retired and superseded rules")
     sub.add_parser("status", help="same as list")
+    sh = sub.add_parser("show", help="read-only report for the person: every active rule with why, who, when, "
+                                     "where it applies, how it is guarded (the /ledger command)")
+    sh.add_argument("id", nargs="?", help="one rule, with its full history")
+    sh.add_argument("--all", action="store_true", help="every retired rule too, and full histories")
     sub.add_parser("render", help="rewrite CLAUDE.md's block and rules files from ledger.json")
     sub.add_parser("check", help="retire rules whose end condition is met; report stale rules and lines")
 
@@ -298,7 +308,7 @@ def main(argv=None):
         a.all = False
     handler = {
         "add": cmd_add, "skip": cmd_skip, "list": cmd_list, "status": cmd_list,
-        "render": cmd_render, "forget": cmd_forget, "violation": cmd_violation, "check": cmd_check, "learn": cmd_learn,
+        "render": cmd_render, "forget": cmd_forget, "violation": cmd_violation, "check": cmd_check, "learn": cmd_learn, "show": cmd_show,
     }[a.cmd]
     try:
         return handler(project, a)

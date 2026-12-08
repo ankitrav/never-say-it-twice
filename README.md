@@ -26,6 +26,28 @@ Requirements: Claude Code, `git`, and `python3` (3.9 or newer, standard library 
 
 To try it on a project without your own setup: `./try-plugin ~/some-project` from a clone of this repo.
 
+## See what it remembers: `/ledger:ledger`
+
+Type `/ledger:ledger` in Claude Code (or `/ledger:ledger r3` for one rule) for a read-only report of every active rule, grouped by where it applies (everywhere, certain folders, a task or moment, lessons from failures, lines from your CLAUDE.md that are enforced), plus what no longer applies:
+
+```
+## Only in certain folders
+- **r1** Billing amounts are integer cents
+    why    float rounding bugs in March
+    who    Ankit, 2026-12-08, recorded by Claude when it was said
+    where  `src/billing/**`
+    lives  .claude/rules/ledger-src-billing.md
+
+## Lessons from failed commands
+- **r4** Use `make test`, not `npm test`
+    why    `npm test` failed here: npm error Missing script: "test"
+    who    Ankit, 2026-12-08, learned from a failed command
+    lives  CLAUDE.md
+    guard  blocks running `npm test`; broken 1 time, next break is denied. Instead: Use `make test`
+```
+
+It runs `ledger show` before Claude sees anything (no tool call to approve), changes no file, and never passes what you type to a shell. The same report is `ledger show [--all] [ID]` in a terminal.
+
 ## What it writes, and where
 
 All in the project you work in. Ledger never writes anywhere else.
@@ -80,13 +102,13 @@ ledger add --text "..." --why "..." [--who NAME] [--scope GLOB] [--when "migrati
            [--edit-glob G] [--bash-regex R] [--instead "..."] [--replaces ID | --replaces-line N | --new]
 ledger learn --failed "npm test" --works "make test" --why "..."
 ledger skip --why "..."      ledger violation ID      ledger check
-ledger list [--all]          ledger render            ledger forget ID   (only when you asked)
+ledger show [--all] [ID]     ledger list [--all]          ledger render            ledger forget ID   (only when you asked)
 ```
 
 ## Tests
 
 ```
-solution/tests/run                              # 191 unit and hook tests, on Python 3.9 and a newer python3
+solution/tests/run                              # 198 unit and hook tests, on Python 3.9 and a newer python3
 solution/tests/scenarios/run [normal|denied]    # all scenarios through real Claude, the way try-plugin runs it
 solution/tests/scenarios/job3.sh denied         # or one scenario on its own
 ```
