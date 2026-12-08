@@ -13,7 +13,7 @@ Ledger is a Claude Code plugin. It learns a project while you work, notices when
 | **Apply a rule only where it belongs** | Path rules go into `.claude/rules/` files that Claude Code loads only for matching files. Task and moment rules ("when migrating", "before releasing") come up only when your prompt, a command or a file path matches, once per session, and never load everywhere. |
 | **Learn from what went wrong** | When a command fails because the project works differently (missing script, command not found, no make target) and a working command for the same job follows, Ledger saves "Use `make test`, not `npm test`" with the error as the reason. The failing command is blocked next time, with what works. |
 | **Keep the instructions clean** | Before saving, Ledger looks for an existing rule or CLAUDE.md line on the same subject and rewrites that one line in place (the old line is kept in `ledger.json`). One rule lives in one place; Ledger drops its own copy if your line already says it. |
-| **Stop a rule being broken again** | Rules with a checkable pattern are counted. The first break gets a warning; from the second, the action is denied with the rule, who set it, when, why and what to do instead. Clear lines from your own CLAUDE.md (backticked commands and paths only) are enforced the same way. |
+| **Stop a rule being broken again** | Rules with a checkable pattern are counted. The first break asks you; from the second, the action is denied with the rule, who set it, when, why and what to do instead. Clear lines from your own CLAUDE.md (backticked commands and paths only) are enforced the same way. |
 
 ## Install
 
@@ -43,7 +43,8 @@ Every write shows the exact line added or removed, so you always see the change 
 ## How blocking works
 
 - A rule is enforced only if it has a pattern: a path glob for edits, or a command at a command boundary (`npm test` matches `cd api && npm test`, not `pnpm test`; quoted text such as commit messages is ignored).
-- First break: allowed, with a warning that names the rule. Second break: denied, with a reason like `Blocked by Ledger: rule r2 "Use make test, not npm test" (Ankit, 2026-12-08) has been broken before. Why: the Makefile sets the test env. Instead: Use make test instead.` You restating a rule counts as a break.
+- First break: Claude Code asks you, showing the rule, who set it, when and why. Second break: denied, with a reason like `Blocked by Ledger: rule r2 "Use make test, not npm test" (Ankit, 2026-12-08) has been broken before. Why: the Makefile sets the test env. Instead: Use make test instead.` You restating a rule counts as a break.
+- If Claude keeps retrying, from the third block in a session it is told to stop, not to look for a way around, and to ask you whether the rule still applies. Writing to a protected path through Bash (`sed -i`, `cp`, `>`) counts as an edit.
 - A lesson from a failure blocks the failing command straight away, because the failure was the first time.
 - From your CLAUDE.md, only lines like ``Use `X` instead of `Y` ``, ``Never run `Y` `` and ``Don't edit `path/` `` are enforced, and only when unconditional. "Don't run `deploy.sh` without asking" is not, because a block can't know whether you asked. A wrong block is worse than a missed one.
 - Claude can't unblock itself. Its edits to Ledger's files and the managed block are denied, including through Bash, and `ledger forget` runs only in a turn where you asked to forget a rule.
@@ -85,7 +86,7 @@ ledger list [--all]          ledger render            ledger forget ID   (only w
 ## Tests
 
 ```
-solution/tests/run                              # 180 unit and hook tests, on Python 3.9 and a newer python3
+solution/tests/run                              # 182 unit and hook tests, on Python 3.9 and a newer python3
 solution/tests/scenarios/job1.sh [denied]       # job 1 through real Claude, the way try-plugin runs it
 ```
 

@@ -97,10 +97,10 @@ class ImportFlow(unittest.TestCase):
         self.start()
         self.assertEqual(len(store.load_ledger(self.p)["rules"]), 3)
 
-    def test_imported_rule_warns_then_blocks(self):
+    def test_imported_rule_asks_then_blocks(self):
         self.start()
         cmd = {"session_id": "s1", "tool_name": "Bash", "tool_input": {"command": "npm test"}}
-        self.assertIsNone(decision(run_hook(self.p, "pre_tool_use", cmd)))
+        self.assertEqual(decision(run_hook(self.p, "pre_tool_use", cmd)), "ask")
         out = run_hook(self.p, "pre_tool_use", cmd)
         self.assertEqual(decision(out), "deny")
         self.assertIn("Use `make test` instead (CLAUDE.md line 4)", reason(out))

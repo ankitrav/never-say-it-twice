@@ -48,11 +48,11 @@ class Enforcement(unittest.TestCase):
         return run_hook(self.p, "pre_tool_use", {"session_id": session, "tool_name": "Bash",
                                                  "tool_input": {"command": cmd}})
 
-    def test_edit_warns_first_then_denies_with_instead(self):
+    def test_edit_asks_first_then_denies_with_instead(self):
         first = self.edit("src/billing/charge.py")
-        self.assertIsNone(decision(first))
-        self.assertIn("r1", context(first))
-        self.assertIn("next time", context(first).lower())
+        self.assertEqual(decision(first), "ask")
+        self.assertIn("r1", reason(first))
+        self.assertIn("next time", reason(first).lower())
         second = self.edit("src/billing/charge.py", tool="Write")
         self.assertEqual(decision(second), "deny")
         why = reason(second)
@@ -63,8 +63,8 @@ class Enforcement(unittest.TestCase):
         self.assertIsNone(self.edit("src/web/app.py"))
         self.assertIsNone(self.edit("src/web/app.py"))
 
-    def test_bash_warns_then_denies(self):
-        self.assertIsNone(decision(self.bash("npm test")))
+    def test_bash_asks_then_denies(self):
+        self.assertEqual(decision(self.bash("npm test")), "ask")
         out = self.bash("cd api && npm test -- --watch")
         self.assertEqual(decision(out), "deny")
         self.assertIn("Use `make test` instead", reason(out))
@@ -72,6 +72,23 @@ class Enforcement(unittest.TestCase):
     def test_similar_commands_not_matched(self):
         for cmd in ["pnpm test", "npm testing", "make test", "npm run build"]:
             self.assertIsNone(self.bash(cmd), cmd)
+
+    def test_senseless_retries_get_a_stop_message(self):
+        self.edit("src/billing/charge.py")                       # ask
+        self.assertNotIn("Stop retrying", reason(self.edit("src/billing/charge.py")))  # deny 1
+        self.edit("src/billing/charge.py")                       # deny 2
+        out = self.edit("src/billing/charge.py")                 # deny 3
+        self.assertEqual(decision(out), "deny")
+        self.assertIn("Stop retrying", reason(out))
+        self.assertIn("ledger forget r1", reason(out))
+        # Another session starts with the plain deny again.
+        self.assertNotIn("Stop retrying", reason(self.edit("src/billing/charge.py", session="s2")))
+
+    def test_bash_writes_into_a_protected_path_count_as_edits(self):
+        self.assertEqual(decision(self.bash("sed -i '' 's/1/2/' src/billing/charge.py")), "ask")
+        self.assertEqual(decision(self.bash("cp /tmp/x.py src/billing/charge.py")), "deny")
+        self.assertIsNone(decision(self.bash("cat src/billing/charge.py")))
+        self.assertIsNone(decision(self.bash("grep -n total src/billing/charge.py")))
 
     def test_counters_live_in_gitignored_state_not_ledger(self):
         self.edit("src/billing/charge.py")

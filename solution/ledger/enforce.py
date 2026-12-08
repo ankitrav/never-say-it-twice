@@ -89,13 +89,34 @@ def matching_rules(project, tool_name, tool_input, rules):
                 try:
                     if re.search(rx, cmd):
                         hits.append(r)
+                        continue
                 except re.error:
                     pass
+            if _globs(e) and cmd and bash_writes_to(project, cmd, _globs(e)):
+                hits.append(r)
         elif tool_name in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
             rel = rel_path(project, (tool_input or {}).get("file_path") or (tool_input or {}).get("notebook_path"))
             if rel and any(globmatch(rel, g) for g in _globs(e)):
                 hits.append(r)
     return hits
+
+
+def bash_writes_to(project, cmd, globs):
+    """A Bash command that is not read-only and names a path an edit rule protects
+    (sed -i, cp, mv, rm, > ...), so an edit rule can't be dodged through the shell."""
+    if _read_only(cmd):
+        return False
+    for seg in _segments(cmd) or []:
+        for tok in seg[1:]:
+            if tok.startswith("-") or "/" not in tok and "." not in tok:
+                continue
+            rel = rel_path(project, tok)
+            if not rel:
+                continue
+            for g in globs:
+                if globmatch(rel, g) or g.startswith(rel.rstrip("/") + "/"):
+                    return True
+    return False
 
 
 def count_violation(project, rule_id):
@@ -125,6 +146,28 @@ def deny_reason(rule):
     parts.append("Instead: %s." % (instead.rstrip(".") if instead else
                                    "follow the rule, or ask the user whether it still applies"))
     return " ".join(parts)
+
+
+def count_session_deny(project, session, rule_id):
+    """Denials of this rule in this session; returns the new count."""
+    with store.state_txn(project) as s:
+        d = s.setdefault("denies", {})
+        cur = d.setdefault(session, {})
+        cur[rule_id] = cur.get(rule_id, 0) + 1
+        for old in list(d)[:-20]:
+            del d[old]
+        return cur[rule_id]
+
+
+def stop_retrying(rule):
+    return (" Stop retrying: this has been blocked several times now. Don't look for a way around it. "
+            "Tell the user what you were trying to do and ask whether rule %s still applies; if they say "
+            "it no longer does, run `ledger forget %s --why \"<their words>\"` in that turn." % (rule["id"], rule["id"]))
+
+
+def ask_reason(rule):
+    return warning(rule).replace("Ledger will block it next time.",
+                                 "Allow it once? Ledger will block it next time.")
 
 
 def warning(rule):

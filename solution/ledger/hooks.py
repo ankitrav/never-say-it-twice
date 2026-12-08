@@ -381,13 +381,19 @@ def pre_tool_use(inp, project):
             return _deny(PROTECTED_REASON)
     elif tool != "Read":
         return None
-    warnings = []
+    asks = []
     if tool != "Read":
+        # First break of a rule: ask the person (Claude Code shows the reason). From the
+        # second: deny. From the third denial in a session: tell Claude to stop retrying.
         for r in enforce.matching_rules(project, tool, ti, store.active_rules(project)):
             n = enforce.count_violation(project, r["id"])
             if n >= 2:
-                return _deny(enforce.deny_reason(r))
-            warnings.append(enforce.warning(r))
+                reason = enforce.deny_reason(r)
+                if enforce.count_session_deny(project, session, r["id"]) >= 3:
+                    reason += enforce.stop_retrying(r)
+                return _deny(reason)
+            asks.append(enforce.ask_reason(r))
+    warnings = []
     # Job 3: rules for this file or moment, once per session.
     session = inp.get("session_id") or "default"
     if tool == "Bash":
@@ -400,6 +406,12 @@ def pre_tool_use(inp, project):
             rules += [r for r in _moment_rules(project, rel) if r not in rules]
     extra = _inject(project, session, rules, "Ledger: rules for what you are doing now:") if rules else ""
     text = "\n".join([w for w in warnings] + ([extra] if extra else []))
+    if asks:
+        out = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask",
+                                      "permissionDecisionReason": " ".join(asks)}}
+        if text:
+            out["hookSpecificOutput"]["additionalContext"] = text
+        return out
     if not text:
         return None
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": text}}

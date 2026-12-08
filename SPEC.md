@@ -159,7 +159,9 @@ A nudge alone is easy for Claude to ignore, so a code check backs it up.
 ### Enforcement (job 6) — built in `enforce.py`, `imports.py`
 
 - Violations are counted by code in PreToolUse when an action matches a rule's `edit_glob` (Edit, Write, MultiEdit, NotebookEdit) or `bash_regex` (Bash; quoted text such as commit messages is ignored). They are also counted by `ledger violation ID`, and when the user's message restates an active rule (similarity of 0.6 or more and no change words such as "now", "instead", "any more"). A restatement is not saved as a new rule. Counts live in `state.json`.
-- First violation: allowed, with a warning as `additionalContext` ("Ledger will block it next time").
+- First violation: `permissionDecision: "ask"`. Claude Code shows the rule, who, when, why and "Ledger will block it next time", and the person approves or refuses. (A warning would let the edit or command run before Claude reads it.) In `claude -p` without a prompt the ask acts as a refusal.
+- Repeated retries: from the third denial of the same rule in one session, the deny adds "Stop retrying": don't work around it, tell the user what you were trying to do and ask whether the rule still applies; if they say no, `ledger forget ID` in that turn (the forget guard allows it only then).
+- An edit rule also covers Bash commands that write to its paths (`sed -i`, `cp`, `mv`, `rm`, `>`), so it can't be dodged through the shell. Read-only commands (`cat`, `grep`, ...) stay allowed.
 - From the second on: **deny**. The reason names the rule, who set it, when and why, and **always says what to do instead** (`enforce.instead`, e.g. "Use `make test` instead (CLAUDE.md line 4)").
 - A rule saved by the Stop fallback gets an enforce pattern when its wording is clear: "don't touch/edit <path>" plus a scope gives an `edit_glob`; "don't run `X`" or "use `X` instead of `Y`" gives a `bash_regex`.
 - Claude cannot unblock itself:
@@ -177,7 +179,7 @@ At SessionStart, `imports.sync` scans `CLAUDE.md` outside the block and fenced c
 
 A line is skipped when its rule part (before `;`, `,`, " because", ...) has a condition or hedge: if, when, until, unless, without, asking, first, in CI, in production, maybe, usually, prefer, any more, "?". Example: "Don't run `deploy.sh` without asking" is not imported, because a block can't know whether the user asked. The text after the separator becomes the why.
 
-Imported rules are `origin: import`, `site: inline`, and follow the same warn-first, then deny path. When the line leaves CLAUDE.md the rule is retired ("no longer in CLAUDE.md"); if the line comes back, the rule comes back. A rule the user forgot is never resurrected. SessionStart reports newly enforced lines and retired ones. Nothing is written when CLAUDE.md has no importable lines. A wrong block on the person's machine is worse than a missed one.
+Imported rules are `origin: import`, `site: inline`, and follow the same ask-first, then deny path. When the line leaves CLAUDE.md the rule is retired ("no longer in CLAUDE.md"); if the line comes back, the rule comes back. A rule the user forgot is never resurrected. SessionStart reports newly enforced lines and retired ones. Nothing is written when CLAUDE.md has no importable lines. A wrong block on the person's machine is worse than a missed one.
 
 ## Deterministic checks (`checks.py`, run at SessionStart and by `ledger check`) — job 2, built
 
@@ -213,14 +215,14 @@ Each scenario creates a fresh temp git repo with a few files. It drives Claude h
 3. A rule scoped to `api/**` appears when editing `api/x.py` and is absent when editing `web/y.js`.
 4. `npm test` fails (the project uses `make test`), a fix is found, and the next session uses `make test` first time.
 5. "We use pnpm now" when `CLAUDE.md` says npm leaves one line, not two, and the old line is kept in `ledger.json`.
-6. The same forbidden edit attempted twice: a warning the first time, then a deny that says what to do instead. Same for a backticked command imported from the person's `CLAUDE.md`.
+6. The same forbidden edit attempted twice: the person is asked the first time, then a deny that says what to do instead. Same for a backticked command imported from the person's `CLAUDE.md`.
 7. A secret in conversation never appears in any file the plugin writes.
 8. A plain "no, actually, stop" prompt triggers no capture and no Stop block.
 9. With the `ledger` tool call denied, a decision in passing is still saved by the Stop fallback and recalled in the next session.
 
 ## README must cover
 
-What it does (the six jobs, one line each), install (`/plugin marketplace add <owner>/<repo>` then `/plugin install ledger`), what it writes and where (the table above), how blocking works (warn first, then deny with what to do instead), how secrets are kept out, and the statement "no network calls; no model calls beyond your Claude session".
+What it does (the six jobs, one line each), install (`/plugin marketplace add <owner>/<repo>` then `/plugin install ledger`), what it writes and where (the table above), how blocking works (ask first, then deny with what to do instead), how secrets are kept out, and the statement "no network calls; no model calls beyond your Claude session".
 
 ## Demo video (3 minutes max)
 
