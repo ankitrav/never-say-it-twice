@@ -130,7 +130,7 @@ solution/tests/scenarios/run [normal|denied]    # all scenarios through real Cla
 solution/tests/scenarios/job3.sh denied         # or one scenario on its own
 ```
 
-**Results:** 8 scenarios, all checks pass through real Claude, normal and denied modes, on 8 December 2026, 9:17 PM IST, with the `ledger add` guard fix. After widening the cue patterns (rules stated in passing, questions kept quiet), the weakwords and job1 scenarios were re-run and pass (8 December 2026, 10:27 PM IST). 228 unit and hook tests pass on Python 3.9.6 and 3.14.
+**Results:** 8 scenarios, all checks pass through real Claude, normal and denied modes, on 8 December 2026, 9:17 PM IST, with the `ledger add` guard fix. After widening the cue patterns (rules stated in passing, questions kept quiet), the weakwords and job1 scenarios were re-run and pass in normal and denied modes (8 December 2026, 10:27 PM IST). 228 unit and hook tests pass on Python 3.9.6 and 3.14.
 
 The scenarios cover each of the six jobs, plus secrets (pasted, from `.env`, printed in an error) and weak words (everyday wording must save nothing and block nothing). Each runs a few fresh `claude -p` sessions on a scratch repo with prompts a person would type, then prints PASS, PARTIAL or FAIL per check. `denied` mode denies the `ledger` command, so the fallbacks must do the work.
 
