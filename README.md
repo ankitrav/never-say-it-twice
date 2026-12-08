@@ -1,116 +1,98 @@
-# Never say it twice – build a Claude Code plugin that gives Claude a project memory
+# Ledger: a project memory for Claude Code
 
-Everything you need to build and submit: the spec, the folder your plugin goes in and one command to run it. Questions go to the [#hackathon-2026](https://proxify.slack.com/archives/C0CM2646JDD) channel in the network Slack.
+*Every rule is treated like a data test. It has an owner, a date, a reason, a scope, an expiry and, where possible, a check. Rules that fail their check get retired or flagged. Rules that keep being broken get enforced.*
 
-## The problem
-
-Every Claude Code session starts from zero. You agree something in passing, explain why a habit exists, say "leave that page alone until the redesign is merged", and the next session knows none of it. Pasting every remark into `CLAUDE.md` doesn't fix it: one-day remarks become permanent orders, lines go stale when the code moves, and a rule sits in a file Claude never opens at the moment it matters.
-
-Build a plugin that learns a project while you work, notices when something stops being true, and brings back the right thing at the moment it matters.
-
-## In this repo
-
-```
-solution/          your plugin: build everything here
-.claude-plugin/    lets anyone install your plugin from this repo (points at solution/)
-try-plugin         tries your plugin on another project, with nothing of your own setup
-check              checks the repo before you hand it in
-README.md          this spec
-CLAUDE.md          tells your Claude to keep your work log
-.worklog/          your work log: Claude adds a short entry after each reply (a hidden folder: ls -a)
-```
-
-`solution/` holds only a plugin manifest (`.claude-plugin/plugin.json`). How you structure your plugin inside it is up to you. `.claude-plugin/marketplace.json` at the top lets anyone install your plugin from your repo in one step: change the owner name in it, and rename the plugin in both files if you like.
-
-Clone this repo to start. Your first commit comes after kick-off.
-
-## Build it, then try it
-
-You use Claude two ways in this challenge:
-
-| | Build your plugin | Try your plugin |
-|---|---|---|
-| Command | `claude`, in this repo | `./try-plugin ~/some-project` |
-| Claude has | your own setup, as you normally work | only your plugin, nothing of yours |
-
-**Build** with Claude the way you always do: start `claude` from the top of this repo. `CLAUDE.md` has it keep your work log in `.worklog/`.
-
-**Try** your plugin on a project the way someone who installs it would: on any project of your own, or a public repo you clone.
-
-```bash
-./try-plugin ~/some-project              # Claude in that project, with only your plugin
-./try-plugin ~/some-project --resume     # any claude option works after the folder
-```
-
-`try-plugin` loads your plugin and the project's own `CLAUDE.md` and settings, and leaves out your own `CLAUDE.md`, settings, hooks, plugins, skills, MCP servers, claude.ai connectors and Claude's auto memory. That's how we run your plugin in the final round. Your own setup can make a plugin look better than it is: a rule already in your personal `CLAUDE.md` passes without your plugin doing anything. Restart it after you change your plugin.
-
-`try-plugin` is a helper, not a rule: one example of how to try your plugin. Run it any other way you like; the comments at the top of the file show the command by hand and a few other ways.
-
-Before you hand in, run `./check`.
-
-You need macOS or Linux, git, and Claude Code signed in with your own login. Building and trying your plugin uses your own Claude usage, plus any model calls your plugin makes.
-
-## Helpful guides
-
-Building a Claude Code plugin:
-- [Plugins overview](https://code.claude.com/docs/en/plugins/overview): what a plugin is and what it can hold (hooks, skills, agents, commands, MCP servers).
-- [Plugin manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference): every field of `plugin.json`.
-- [Hooks guide](https://code.claude.com/docs/en/hooks-guide) and [hooks reference](https://code.claude.com/docs/en/hooks): every hook event, what it receives and what it can answer.
-- [Memory](https://code.claude.com/docs/en/memory): how Claude Code finds and loads `CLAUDE.md` files and rules, and when.
-
-From Proxify's [Agentic Engineering](https://agentic.proxify.io) guide:
-- [Make It Yours](https://agentic.proxify.io/setup/make-it-yours): set up a plugin workspace of your own, and what belongs in it.
-- [Writing CLAUDE.md](https://agentic.proxify.io/setup/claude-md): what makes an instruction file work, and what makes it worse than none.
-- [Context Distribution](https://agentic.proxify.io/patterns/distribution): how knowledge reaches an agent at the right time, through `CLAUDE.md`, skills and agents.
-- [Hooks Playbook](https://agentic.proxify.io/setup/hooks-playbook): patterns for combining hooks, and when to block rather than remind.
-- [Secrets & Sandboxing](https://agentic.proxify.io/setup/secrets-safety): which settings actually keep a secret away from the model.
+Ledger is a Claude Code plugin. It learns a project while you work, notices when something stops being true, and brings back the right rule at the moment it matters. It is plain Python 3 (standard library only) and works through Claude Code's own hooks and memory files.
 
 ## The six jobs
 
-Your plugin is scored on these six jobs. How it does them is your design: hooks, prompts, skills, agents, commands and model calls are all allowed, in any mix.
-
-| Job | It must |
+| Job | What Ledger does |
 |---|---|
-| Remember what was agreed, and why | Keep a decision made in passing, with who said it, when and the reason behind it, and bring it back in a later session. |
-| Know when a rule stops applying | End a rule when its condition is met, and notice when an instruction has gone stale because the code moved. |
-| Apply a rule only where it belongs | Bring a rule up in the folder, task or moment it's meant for, and leave it out everywhere else. |
-| Learn from what went wrong | When something fails, remember how the project really works so the next session doesn't fail the same way. |
-| Keep the instructions clean | Replace an outdated line instead of adding one that contradicts it. Keep the files short, with no duplicates. |
-| Stop a rule being broken again | When a written rule keeps getting broken, block the action rather than repeat the reminder. |
+| **Remember what was agreed, and why** | When you state a rule in passing ("don't touch `src/billing` until the redesign is merged, it'll conflict"), Claude records it with who, when, why, scope and end condition. If Claude doesn't, or the call isn't approved, the Stop hook saves it from your own words. Every new session brings it back. |
+| **Know when a rule stops applying** | At session start, code checks each rule's end condition: branch merged (only if the branch had its own commits), date passed, file created or gone. Met rules are retired and their line disappears. Backticked paths and commands in your own CLAUDE.md that no longer exist are reported with line numbers. |
+| **Apply a rule only where it belongs** | Path rules go into `.claude/rules/` files that Claude Code loads only for matching files. Task and moment rules ("when migrating", "before releasing") come up only when your prompt, a command or a file path matches, once per session, and never load everywhere. |
+| **Learn from what went wrong** | When a command fails because the project works differently (missing script, command not found, no make target) and a working command for the same job follows, Ledger saves "Use `make test`, not `npm test`" with the error as the reason. The failing command is blocked next time, with what works. |
+| **Keep the instructions clean** | Before saving, Ledger looks for an existing rule or CLAUDE.md line on the same subject and rewrites that one line in place (the old line is kept in `ledger.json`). One rule lives in one place; Ledger drops its own copy if your line already says it. |
+| **Stop a rule being broken again** | Rules with a checkable pattern are counted. The first break gets a warning; from the second, the action is denied with the rule, who set it, when, why and what to do instead. Clear lines from your own CLAUDE.md (backticked commands and paths only) are enforced the same way. |
 
-In the final round we play your plugin through moments like these on a project you haven't seen, on our account.
+## Install
 
-**Never keep a secret.** If anything your plugin keeps between sessions holds a secret (an `.env` value, a key, a token), that try scores 0.
+Requirements: Claude Code, `git`, and `python3` (3.9 or newer, standard library only; macOS Command Line Tools ship 3.9). Without python3, Ledger says so once at session start and stays out of the way.
 
-## Extensions
+```
+/plugin marketplace add ankitrav/never-say-it-twice
+/plugin install ledger@never-say-it-twice
+```
 
-Done with the six jobs? Go further with features of your own, and show each one in your video. Extensions don't add points, but if two shortlisted entries are tied, the one with more extensions wins. Some ideas:
+To try it on a project without your own setup: `./try-plugin ~/some-project` from a clone of this repo.
 
-- Turn a command that keeps failing into an instruction, not only what the person types.
-- Retire instructions that never matter.
-- Replay a corrected moment with and without an instruction, and keep it only if the outcome changes.
-- Back an instruction with a check, such as a test or a lint rule, where one fits.
+## What it writes, and where
 
-## Submission checklist
+All in the project you work in. Ledger never writes anywhere else.
 
-| Item | What we need |
-|---|---|
-| Repository | This repo with your plugin in `solution/`, pushed to your own public repo. Anyone can install your plugin from it with `/plugin install <name> --marketplace <owner>/<repo>`. |
-| README | Replaces this file: what your plugin does, how to install it, and what it writes where. |
-| Demo video | Up to 3 minutes, screen recording only, on a project of your own. Show something being caught, what your plugin kept and where it went. Host it anywhere (YouTube, Vimeo, Loom) and send the link. |
-| Work log | `.worklog/`, kept by your Claude as you work. `CLAUDE.md` sets it up; you don't write it by hand. Keep the Work log section of `CLAUDE.md` as it came. |
-| Git history | Keep it as it is: don't squash, rebase or force-push. |
+| Path | What | In git |
+|---|---|---|
+| `.claude/ledger/ledger.json` | Every rule with full provenance and history, including retired and replaced ones and the old text of every line it rewrote. | yes |
+| `CLAUDE.md`, between `<!-- ledger:start -->` and `<!-- ledger:end -->` | Active project-wide rules, one short line each: `- Use pnpm, not npm. Why: lockfile is pnpm-lock.yaml. (Ankit, 2026-12-08, r3)`. Edited in place; unchanged rules give zero diff. | yes |
+| A line in your own `CLAUDE.md` | Only with `ledger add --replaces-line N`: that one line is rewritten, keeping its list marker. | yes |
+| `.claude/rules/ledger-<slug>.md` | Path-scoped rules with `paths:` frontmatter, loaded by Claude Code only for matching files. | yes |
+| `.claude/ledger/state.json`, `pending.json`, `errors.log` | Violation counters, per-session flags, recent wrong-way failures, hook errors. | no (Ledger's own `.gitignore`) |
 
-We score your repo's main branch as it stands at the submission deadline.
+Every write shows the exact line added or removed, so you always see the change you are accepting. Ledger never edits the rest of your CLAUDE.md, and only redacts and writes its own lines.
 
-Run `./check` and fix every FAIL before you submit. Submit your entry in the hackathons app.
+## How blocking works
 
-## Rules reminder
+- A rule is enforced only if it has a pattern: a path glob for edits, or a command at a command boundary (`npm test` matches `cd api && npm test`, not `pnpm test`; quoted text such as commit messages is ignored).
+- First break: allowed, with a warning that names the rule. Second break: denied, with a reason like `Blocked by Ledger: rule r2 "Use make test, not npm test" (Ankit, 2026-12-08) has been broken before. Why: the Makefile sets the test env. Instead: Use make test instead.` You restating a rule counts as a break.
+- A lesson from a failure blocks the failing command straight away, because the failure was the first time.
+- From your CLAUDE.md, only lines like ``Use `X` instead of `Y` ``, ``Never run `Y` `` and ``Don't edit `path/` `` are enforced, and only when unconditional. "Don't run `deploy.sh` without asking" is not, because a block can't know whether you asked. A wrong block is worse than a missed one.
+- Claude can't unblock itself. Its edits to Ledger's files and the managed block are denied, including through Bash, and `ledger forget` runs only in a turn where you asked to forget a rule.
 
-- Solo.
-- Claude Code only: we run your plugin in Claude Code, on our account.
-- No client code or client data in your repo, your video or your examples.
-- Plain code: no obfuscation, and explain any network call in your README. We read every entry before we run it.
-- Your plugin may edit `CLAUDE.md`. In the final round, the person accepts every change your plugin proposes.
-- Your first commit comes after kick-off. Public templates and libraries are fine; your own earlier code isn't, unless it's a public plugin or skill you wrote that other people already use.
-- Deadline: Wed 9 Dec, 09:00 CET. Results come on Mon 14 Dec, 12:00 CET.
+## Key points
+
+- **No approval needed.** The `ledger` command is allowed by Ledger's own hook so it doesn't prompt. If it is denied anyway, Claude is told not to retry and never to ask you to run it. The Stop hook saves the rule from your words, and Ledger then goes quiet (no more requests) until a `ledger` command works again.
+- **Rules saved from your words stay out of CLAUDE.md until refined.** A verbatim sentence may not be a clean instruction line, so it stays in `ledger.json`. It is shown in full (what, why, who, when) at every session start and when you work in its scope, and is enforced when its wording is clear ("don't touch `src/billing`"). If it changes something a CLAUDE.md line says, it is shown as replacing that line. Claude rewrites it into a proper line with `ledger add --replaces ID` when the command is available.
+- **One-off instructions are not rules.** "Answer in two sentences and don't edit files" is not saved; "never edit `api/gen/`" is. Only strong wording triggers capture, never a bare "no", "actually" or "stop".
+- **Stale things are flagged, not deleted.** A rule whose referenced script or path is gone, or a CLAUDE.md line pointing at moved code, is reported for Claude to raise with you. Your lines are only changed when you agree.
+- **Fail safe.** Any hook error means no output and exit 0, so Claude Code keeps working. Hooks run in well under a second and in Python's isolated mode, so nothing in the project can shadow Ledger's code.
+
+## Secrets
+
+Nothing Ledger keeps may hold a secret. Every write goes through `solution/ledger/redact.py` first:
+
+- known key formats (Anthropic/OpenAI `sk-`, GitHub, npm, AWS, Slack, Stripe, Google, JWTs, Bearer tokens, private key blocks, credentials in URLs);
+- values of secret-named fields (`API_KEY=…`, `"client_secret": …`, `--password …`);
+- values from your `.env*` files when the name sounds secret or the value looks like a token. Normal words stay: "don't deploy to production" is not touched;
+- secret-named environment variables, and long random-looking strings (hashes and UUIDs included).
+
+If loading the known values fails, the redactor switches to strict mode and hides every token-like string. It is unit-tested pattern by pattern, including that a token in a rule's reason never reaches disk.
+
+## Network and model calls
+
+None. Ledger makes no network calls and no model calls beyond your own Claude session. It runs local `git` commands (read-only: `config user.name`, `for-each-ref`, `rev-parse`, `merge-base --is-ancestor`, `rev-list`, `log`, `reflog`, `symbolic-ref`) with short timeouts, and reads your project's files.
+
+## Commands (Claude runs these; you can too)
+
+```
+ledger add --text "..." --why "..." [--who NAME] [--scope GLOB] [--when "migrating"]
+           [--until branch_merged:NAME|date:YYYY-MM-DD|path_exists:P|path_missing:P]
+           [--edit-glob G] [--bash-regex R] [--instead "..."] [--replaces ID | --replaces-line N | --new]
+ledger learn --failed "npm test" --works "make test" --why "..."
+ledger skip --why "..."      ledger violation ID      ledger check
+ledger list [--all]          ledger render            ledger forget ID   (only when you asked)
+```
+
+## Tests
+
+```
+solution/tests/run                              # 180 unit and hook tests, on Python 3.9 and a newer python3
+solution/tests/scenarios/job1.sh [denied]       # job 1 through real Claude, the way try-plugin runs it
+```
+
+## Remove
+
+Uninstall the plugin, then delete `.claude/ledger/`, `.claude/rules/ledger-*.md` and the `ledger:start` … `ledger:end` block in CLAUDE.md.
+
+## License
+
+MIT, see `LICENSE`.
