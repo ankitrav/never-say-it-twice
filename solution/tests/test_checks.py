@@ -169,6 +169,20 @@ class NativeDrift(unittest.TestCase):
         self.assertLess(len(ctx2), len(ctx))
         self.assertEqual(self.repo.read("CLAUDE.md"), self.MD)  # never edited silently
 
+    def test_git_says_where_a_moved_path_went(self):
+        # scenarios/job2.sh, real run: Claude was told "stale" but not where the script went.
+        from helpers import git
+        git(self.p, "mv", "config/app.yml", "config/settings.yml"); git(self.p, "commit", "-qm", "rename config")
+        git(self.p, "rm", "-rq", "src/legacy"); git(self.p, "commit", "-qm", "drop legacy")
+        found = {d["ref"]: d["why"] for d in checks.native_drift(self.p)}
+        self.assertIn("renamed to `config/settings.yml`", found["config/app.yml"])
+        self.assertIn("rename config", found["config/app.yml"])
+        self.assertIn("deleted in", found["src/legacy/"])
+        ctx = context(run_hook(self.p, "session_start", {"session_id": "a"}))
+        self.assertIn("config/settings.yml", ctx)
+        ctx2 = context(run_hook(self.p, "session_start", {"session_id": "b"}))  # each session starts fresh
+        self.assertIn("config/settings.yml", ctx2)
+
     def test_rules_files_checked_but_not_ledgers_own(self):
         self.repo.write(".claude/rules/api.md", "---\npaths:\n  - \"api/**\"\n---\n- See `api/handlers/`.\n")
         found = checks.native_drift(self.p)

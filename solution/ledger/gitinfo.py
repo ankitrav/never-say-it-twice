@@ -102,3 +102,34 @@ def branch_merged(project, until):
     if had_own_commits:
         return True, "branch `%s` is merged into %s" % (branch, base)
     return False, ""
+
+
+def moved(project, path):
+    """Where a path that no longer exists went, from git history: {"to": new path, "sha",
+    "subject"} for a rename, {"to": None, ...} for a delete, or None if git doesn't know.
+    A folder ("src/legacy/") follows the files under it."""
+    path = path.strip().rstrip("/")
+    if not path:
+        return None
+    code, out = _git(project, "log", "-M", "--diff-filter=RD", "--name-status", "-n", "200",
+                     "--format=%x01%h%x09%s")
+    if code != 0 or not out:
+        return None
+    for chunk in out.split("\x01"):
+        lines = chunk.strip().splitlines()
+        if not lines or "\t" not in lines[0]:
+            continue
+        sha, subject = lines[0].split("\t", 1)
+        for line in lines[1:]:
+            parts = line.split("\t")
+            if not parts or not parts[0]:
+                continue
+            kind, old = parts[0][0], parts[1] if len(parts) > 1 else ""
+            new = parts[2] if kind == "R" and len(parts) > 2 else None
+            if old == path:
+                return {"to": new, "sha": sha[:SHORT], "subject": subject}
+            if old.startswith(path + "/"):
+                rest = old[len(path):]
+                to = new[:-len(rest)] + "/" if new and new.endswith(rest) else None
+                return {"to": to, "sha": sha[:SHORT], "subject": subject}
+    return None

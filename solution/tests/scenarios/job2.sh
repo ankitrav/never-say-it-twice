@@ -60,6 +60,8 @@ if has "$out3" "release\.sh"; then
   pass "S3: points at the moved script (scripts/release.sh)"
   has "$out3" "no longer|missing|doesn.t exist|does not exist|stale|moved|renamed|outdated" \
     && info "S3: and says the CLAUDE.md line is stale" || true
+elif has "$out3" "deploy\.sh" && has "$out3" "out of date|no longer|stale|moved|renamed|missing"; then
+  partial "S3: flagged the line as stale but did not say where the script went"
 elif has "$out3" "deploy\.sh"; then
   fail "S3: repeated the stale instruction"
 else

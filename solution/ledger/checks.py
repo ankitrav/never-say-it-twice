@@ -117,6 +117,13 @@ def ref_problem(project, ref, scripts=None, targets=None):
     if looks_like_path(path) or ("/" in path and not _NOT_A_PATH.search(path) and
                                  os.path.isdir(os.path.join(project, path.split("/")[0]))):
         if not os.path.exists(os.path.join(project, path.rstrip("/"))):
+            from . import gitinfo
+            mv = gitinfo.moved(project, path)
+            if mv and mv["to"] and os.path.exists(os.path.join(project, mv["to"].rstrip("/"))):
+                return "`%s` no longer exists; git shows it was renamed to `%s` in %s (\"%s\")" % (
+                    ref, mv["to"], mv["sha"], mv["subject"])
+            if mv:
+                return "`%s` no longer exists; git shows it was deleted in %s (\"%s\")" % (ref, mv["sha"], mv["subject"])
             return "`%s` no longer exists" % ref
     return None
 

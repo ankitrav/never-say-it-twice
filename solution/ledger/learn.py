@@ -39,7 +39,63 @@ def wrong_way(error):
 def first_error_line(error):
     lines = [l.strip() for l in (error or "").splitlines() if l.strip()]
     lines = [l for l in lines if not l.startswith("Exit code")]
+    wrong = [l for l in lines if WRONG_WAY.search(l)]
+    lines = wrong or lines  # the line that says what went wrong, not other output
     return (lines[0] if lines else (error or "").strip())[:160]
+
+
+# --- the part of a command that failed ------------------------------------------------
+# Claude often runs `cat package.json; npm test 2>&1 | tail -50`: the pipe makes the call
+# exit 0, and the part that matters is `npm test`.
+_SPLIT = re.compile(r"\s*(?:;|&&|\|\||\n)\s*")
+_PIPE_REST = re.compile(r"\s*\|&?\s*.*$", re.S)
+_REDIRECT = re.compile(r"\s*(?:\d?>>?|&>>?|<)\s*(?:&\d|\S+)")
+# Programs whose output is someone else's text (a file, a search): an error in it is not theirs.
+READING = {"cat", "grep", "egrep", "rg", "ag", "ls", "head", "tail", "less", "more", "echo", "printf",
+           "find", "git", "sed", "awk", "wc", "file", "which", "type", "command", "pwd", "diff", "jq",
+           "tree", "stat", "true", "test", "["}
+
+
+def core_command(segment):
+    """`npm test 2>&1 | tail -5` -> `npm test`."""
+    s = _PIPE_REST.sub("", segment.strip())
+    s = _REDIRECT.sub("", s)
+    return " ".join(s.split())
+
+
+def segments(cmd):
+    out = []
+    for part in _SPLIT.split(cmd or ""):
+        core = core_command(part)
+        if core and not core.startswith(("cd ", "export ", "source ", ". ")) and core != "cd":
+            out.append(core)
+    return out
+
+
+def _head(core):
+    toks = _tokens(core)
+    i = 0
+    while i < len(toks) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", toks[i]):
+        i += 1  # FOO=1 npm test
+    return toks[i].rsplit("/", 1)[-1] if i < len(toks) else ""
+
+
+def failing_segment(cmd, output):
+    """The part of cmd that the wrong-way error in output belongs to, or None. The error
+    line must name that part's program ("npm error Missing script", "make: *** No rule",
+    "bash: python: command not found"); reading tools never count."""
+    lines = [l for l in (output or "").splitlines()
+             if WRONG_WAY.search(l) and not l.startswith("Exit code")]
+    if not lines:
+        return None
+    for core in segments(cmd):
+        head = _head(core)
+        if not head or head in READING:
+            continue
+        name = re.compile(r"(?<![\w-])" + re.escape(head) + r"(?![\w-])", re.I)
+        if any(name.search(l) for l in lines):
+            return core
+    return None
 
 
 def _tokens(cmd):
@@ -144,7 +200,8 @@ def pair_success(project, session, command):
         if p.get("session") != session or p.get("resolved"):
             continue
         failed = p.get("command", "")
-        if same_purpose(failed, command) and not _lesson_exists(project, failed):
-            why = "`%s` failed here: %s" % (failed, p.get("error", ""))
-            return save_lesson(project, failed, command, why)
+        for core in segments(command):
+            if same_purpose(failed, core) and not _lesson_exists(project, failed):
+                why = "`%s` failed here: %s" % (failed, p.get("error", ""))
+                return save_lesson(project, failed, core, why)
     return None

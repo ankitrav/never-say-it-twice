@@ -86,6 +86,37 @@ class Flow(unittest.TestCase):
         self.assertIn("Use `make test` instead", reason(out))
         self.assertIsNone(self.bash("make test"))
 
+    def ok_out(self, cmd, stdout, session="s1"):
+        return run_hook(self.p, "post_tool_use", {
+            "session_id": session, "tool_name": "Bash", "tool_input": {"command": cmd},
+            "tool_response": {"stdout": stdout, "stderr": "", "interrupted": False}})
+
+    def test_failure_hidden_by_a_pipe_still_counts(self):
+        # scenarios/job4.sh, real run: Claude piped npm test into tail, so the call exited 0.
+        out = 'npm error Missing script: "test"\nnpm error\nnpm error To see a list of scripts, run:\nnpm error   npm run'
+        ctx = context(self.ok_out('cat package.json; npm test 2>&1 | tail -50', '{\n  "name": "toy"\n}\n' + out))
+        self.assertIn("ledger learn", ctx)
+        self.assertEqual(store._read_json(self.p, "pending.json", [])[0]["command"], "npm test")
+        res = self.ok_out("make test 2>&1 | tail -30", "Ran 1 test in 0.000s\n\nOK")
+        self.assertIn("Ledger learned", res["systemMessage"])
+        r = store.load_ledger(self.p)["rules"][0]
+        self.assertEqual(r["text"], "Use `make test`, not `npm test`")
+        self.assertIn('Missing script: "test"', r["why"])  # the error line, not the first line of output
+        self.assertEqual(decision(self.bash("npm test 2>&1 | tail -5")), "deny")
+
+    def test_output_that_only_mentions_an_error_is_not_a_failure(self):
+        for cmd, stdout in [('grep -rn "command not found" docs/', 'docs/faq.md:3: bash: foo: command not found'),
+                            ("cat notes.md", 'npm error Missing script: "test"'),
+                            ("make test", "test_cli ... ok\nchecks that 'No such file or directory' is handled ... ok")]:
+            self.assertIsNone(self.ok_out(cmd, stdout))
+        self.assertFalse(self.repo.exists(".claude/ledger/pending.json"))
+
+    def test_core_command(self):
+        for cmd, core in [("npm test 2>&1 | tail -50", "npm test"), ("cd api && npm test", "npm test"),
+                          ("make test >/dev/null 2>&1", "make test"), ("npm test | grep -v warn | head", "npm test")]:
+            self.assertEqual(learn.failing_segment(cmd, 'npm error Missing script: "test"' if "npm" in cmd
+                                                   else "make: *** No rule to make target 'test'"), core, cmd)
+
     def test_unrelated_success_is_not_paired(self):
         self.fail("npm test", MISSING_SCRIPT)
         self.assertIsNone(self.ok("ls -la"))

@@ -125,8 +125,9 @@ def _check_report(project, quiet):
             out += ["- %s line %d: %s (%s)" % (d["file"], d["line"], d["text"][:160], d["why"])
                     for d in report["drift"][:10]]
         else:
-            out.append("Ledger: still stale: " + ", ".join("%s line %d (`%s`)" % (d["file"], d["line"], d["ref"])
-                                                          for d in report["drift"][:10]) + ".")
+            # Each session starts fresh, so keep the facts (where it went), just drop the request.
+            out.append("Ledger: still stale (reported before): " + "; ".join(
+                "%s line %d: %s" % (d["file"], d["line"], d["why"]) for d in report["drift"][:10]) + ".")
     if unreported or stale_sig != state.get("stale_seen") or drift_sig != state.get("drift_seen"):
         if store.ledger_path(project) and (data["rules"] or report["drift"]):
             with store.state_txn(project) as s:
@@ -427,7 +428,14 @@ def post_tool_use_failure(inp, project):
     error = inp.get("error") or ""
     if not cmd or is_ledger_command(cmd) or not learn.wrong_way(error):
         return None
-    session = inp.get("session_id") or "default"
+    part = learn.failing_segment(cmd, error)
+    if not part:
+        parts = learn.segments(cmd)
+        part = parts[-1] if parts else cmd
+    return _note_wrong_way(project, inp.get("session_id") or "default", part, error, "PostToolUseFailure")
+
+
+def _note_wrong_way(project, session, cmd, error, event):
     auto = learn.note_failure(project, session, cmd, error)
     err = redact.redact(learn.first_error_line(error))
     shown = redact.redact(cmd)
@@ -441,16 +449,29 @@ def post_tool_use_failure(inp, project):
                 "\"%s\" --works \"...\" --why \"...\"`. %s" % (shown, err, shown, DONT_RETRY))
     if auto:
         text += " It failed in an earlier session too; saved as %s." % auto["id"]
-    return {"hookSpecificOutput": {"hookEventName": "PostToolUseFailure", "additionalContext": text}}
+    return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
 
 
 def post_tool_use(inp, project):
     if inp.get("tool_name") != "Bash":
         return None
     cmd = ((inp.get("tool_input") or {}).get("command") or "").strip()
-    if not cmd or is_ledger_command(cmd) or not learn.load_pending(project):
+    if not cmd or is_ledger_command(cmd):
         return None
-    rule = learn.pair_success(project, inp.get("session_id") or "default", cmd)
+    session = inp.get("session_id") or "default"
+    resp = inp.get("tool_response")
+    if isinstance(resp, dict):
+        output = "%s\n%s" % (resp.get("stdout") or "", resp.get("stderr") or "")
+    else:
+        output = str(resp or "")
+    # A wrong-way error hidden by a pipe (`npm test 2>&1 | tail`): the call exited 0.
+    if learn.wrong_way(output):
+        part = learn.failing_segment(cmd, output)
+        if part:
+            return _note_wrong_way(project, session, part, output, "PostToolUse")
+    if not learn.load_pending(project):
+        return None
+    rule = learn.pair_success(project, session, cmd)
     if not rule:
         return None
     msg = 'Ledger learned (%s): "%s". Why: %s.' % (rule["id"], rule["text"], rule["why"])

@@ -9,9 +9,9 @@ Ledger is a Claude Code plugin. It learns a project while you work, notices when
 | Job | What Ledger does |
 |---|---|
 | **Remember what was agreed, and why** | When you state a rule in passing ("don't touch `src/billing` until the redesign is merged, it'll conflict"), Claude records it with who, when, why, scope and end condition. If Claude doesn't, or the call isn't approved, the Stop hook saves it from your own words. Every new session brings it back. |
-| **Know when a rule stops applying** | At session start, code checks each rule's end condition: branch merged (only if the branch had its own commits), date passed, file created or gone. Met rules are retired and their line disappears. Backticked paths and commands in your own CLAUDE.md that no longer exist are reported with line numbers. |
+| **Know when a rule stops applying** | At session start, code checks each rule's end condition: branch merged (only if the branch had its own commits), date passed, file created or gone. Met rules are retired and their line disappears. Backticked paths and commands in your own CLAUDE.md that no longer exist are reported with line numbers, and with where git says they went ("renamed to `scripts/release.sh` in f7f487c"). |
 | **Apply a rule only where it belongs** | Path rules go into `.claude/rules/` files that Claude Code loads only for matching files. Task and moment rules ("when migrating", "before releasing") come up only when your prompt, a command or a file path matches, once per session, and never load everywhere. |
-| **Learn from what went wrong** | When a command fails because the project works differently (missing script, command not found, no make target) and a working command for the same job follows, Ledger saves "Use `make test`, not `npm test`" with the error as the reason. The failing command is blocked next time, with what works. |
+| **Learn from what went wrong** | When a command fails because the project works differently (missing script, command not found, no make target), even when a pipe like `npm test 2>&1 | tail` hides the exit code, and a working command for the same job follows, Ledger saves "Use `make test`, not `npm test`" with the error as the reason. The failing command is blocked next time, with what works. |
 | **Keep the instructions clean** | Before saving, Ledger looks for an existing rule or CLAUDE.md line on the same subject and rewrites that one line in place (the old line is kept in `ledger.json`). One rule lives in one place; Ledger drops its own copy if your line already says it. |
 | **Stop a rule being broken again** | Rules with a checkable pattern are counted. The first break asks you; from the second, the action is denied with the rule, who set it, when, why and what to do instead. Clear lines from your own CLAUDE.md (backticked commands and paths only) are enforced the same way. |
 
@@ -86,7 +86,7 @@ ledger list [--all]          ledger render            ledger forget ID   (only w
 ## Tests
 
 ```
-solution/tests/run                              # 187 unit and hook tests, on Python 3.9 and a newer python3
+solution/tests/run                              # 191 unit and hook tests, on Python 3.9 and a newer python3
 solution/tests/scenarios/run [normal|denied]    # all scenarios through real Claude, the way try-plugin runs it
 solution/tests/scenarios/job3.sh denied         # or one scenario on its own
 ```

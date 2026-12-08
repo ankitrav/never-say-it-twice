@@ -108,6 +108,11 @@ Counters are not in `ledger.json`. They live in `state.json` under the rule id: 
 - `ledger check` runs every check, updates statuses, re-renders and prints a short report.
 - `ledger status`, `ledger list --path P`, `ledger forget ID`.
 
+## Facts from real runs (jobs 2 and 4)
+
+- Claude often runs `cat package.json; npm test 2>&1 | tail -50`. The pipe makes the call exit 0, so `PostToolUseFailure` never fires. PostToolUse therefore also reads the output. A wrong-way error line that names the program of one part of the command makes that part (`npm test`, without the redirects and pipe) the failure. Output from reading tools (`cat`, `grep`, `git`, ...) never counts. Both sides are cut down to their core, so `make test 2>&1 | tail -30` pairs as `make test`. The lesson's reason is the error line itself, not the first line of output.
+- A path that no longer exists is looked up in git history (`git log -M --diff-filter=RD --name-status`). The report says where it went ("renamed to `scripts/release.sh` in f7f487c ("move deploy script")") or when it was deleted. Each session starts fresh, so later sessions keep these facts in the short "still stale" line.
+
 ## Task and moment scope (job 3, `scope.py`)
 
 A rule can carry a moment: `ledger add --when "migrating"`. The Stop fallback extracts one from wording like "when migrating this", "before releasing", "when writing migrations", "whenever you deploy" or "if you touch the payment code". Moments made only of generic words ("when you're done") are skipped. The moment's specific words become stems (`migrating/migration/migrations/migrate -> migrat`, `committing -> commit`, `payment -> pay`; generic actions like write/add/touch are dropped when something more specific is there).
