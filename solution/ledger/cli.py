@@ -73,13 +73,21 @@ def cmd_add(project, a):
         "enforce": enforce,
         "replaces": a.replaces,
     })
-    changed = render.render(project)
+    old_rule = store.get_rule(project, a.replaces) if a.replaces else None
+    render.render(project)
     store.mark_handled(project)
-    where = ", ".join(changed) if changed else "no file change needed"
-    msg = "Saved %s: %s" % (rule["id"], rule["text"])
-    if a.replaces:
-        msg += " (replaces %s)" % a.replaces
-    _print(msg + "\nWritten to: " + where)
+    msg = ["Saved %s: %s%s" % (rule["id"], rule["text"], " (replaces %s)" % a.replaces if a.replaces else "")]
+    # Show the exact change, so the person sees what they are accepting.
+    where = render.location(project, rule)
+    if where:
+        msg.append("Added to %s: %s" % (where, render.rule_line(rule)))
+    elif rule.get("triggers"):
+        msg.append("Kept in .claude/ledger/ledger.json; brought up %s." % rule.get("moment", "at its moment"))
+    if old_rule:
+        old_where = render.location(project, dict(old_rule, status="active"))
+        if old_where:
+            msg.append("Removed from %s: %s" % (old_where, render.rule_line(old_rule)))
+    _print("\n".join(msg))
     return 0
 
 

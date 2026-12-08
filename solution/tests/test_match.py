@@ -121,6 +121,19 @@ class Extract(unittest.TestCase):
         f = match.extract_rule("don't deploy on Fridays until 2026-12-20", self.repo.dir)
         self.assertEqual(f["until"], {"type": "date", "value": "2026-12-20"})
 
+    def test_who_when_someone_is_named(self):
+        cases = {
+            "Maria decided we never deploy on Fridays.": "Maria",
+            "As Sam said, always run the linter before pushing.": "Sam",
+            "per Priya, don't touch infra/ until the audit is done": "Priya",
+            "Jo Smith wants us to always use pnpm.": "Jo Smith",
+            "We decided to keep Postgres because of JSONB.": None,
+            "I decided: never commit to main.": None,
+            "From now on use pnpm.": None,
+        }
+        for prompt, who in cases.items():
+            self.assertEqual(match.extract_rule(prompt, self.repo.dir).get("who"), who, prompt)
+
     def test_no_cue_returns_none(self):
         self.assertIsNone(match.extract_rule("can you fix the test?", self.repo.dir))
 

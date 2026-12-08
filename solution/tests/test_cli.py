@@ -70,6 +70,15 @@ class CliTest(unittest.TestCase):
         self.assertEqual(r["who"], "Maria")
         self.assertTrue(self.repo.exists(".claude/rules/ledger-src-billing.md"))
 
+    def test_add_shows_the_exact_change(self):
+        code, out = run(self.p, "add", "--text", "Use npm", "--why", "old habit")
+        self.assertIn("Added to CLAUDE.md: - Use npm. Why: old habit.", out)
+        code, out = run(self.p, "add", "--text", "Use pnpm", "--replaces", "r1")
+        self.assertIn("Added to CLAUDE.md: - Use pnpm.", out)
+        self.assertIn("Removed from CLAUDE.md: - Use npm. Why: old habit.", out)
+        code, out = run(self.p, "add", "--text", "Billing is in cents", "--scope", "src/billing/**")
+        self.assertIn("Added to .claude/rules/ledger-src-billing.md: - Billing is in cents.", out)
+
     def test_skip_marks_handled(self):
         t0 = store.now_iso()
         code, out = run(self.p, "skip", "--why", "just a question")

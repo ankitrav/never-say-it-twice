@@ -144,6 +144,17 @@ def _render_rules_files(project, rules, changed):
                 changed.append(os.path.join(RULES_DIR, name))
 
 
+def location(project, rule):
+    """Where a rule is rendered (relative path), or None if it is kept in ledger.json only."""
+    if not renderable(rule):
+        return None
+    if rule.get("scope"):
+        return os.path.join(RULES_DIR, "ledger-%s.md" % _slug(rule["scope"][0]))
+    if rule.get("triggers"):
+        return None
+    return os.path.relpath(claude_md_path(project), project)
+
+
 def render(project, data=None):
     """Bring CLAUDE.md's block and the ledger rules files in line with ledger.json.
     Returns the list of files changed (relative paths); empty when nothing changed."""

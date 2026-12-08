@@ -201,6 +201,25 @@ def extract_scope(text, project):
     return scope
 
 
+_NAME = r"([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)"
+_WHO_PATTERNS = [
+    re.compile(r"\b(?i:as|per)\s+" + _NAME + r"(?:\s+(?i:said|says|asked|wants))?\b"),
+    re.compile(r"\b" + _NAME + r"\s+(?:decided|said|says|wants|asked|agreed|prefers|insists|told us)\b"),
+]
+_NOT_NAMES = {"I", "We", "You", "They", "He", "She", "Someone", "Everyone", "Everybody", "The", "Team",
+              "It", "This", "That", "As", "Per", "From", "Never", "Always", "Don", "Do", "Please", "Our"}
+
+
+def extract_who(text):
+    """The person the user names as having decided, if any ("Maria decided...", "as Sam said")."""
+    for rx in _WHO_PATTERNS:
+        for m in rx.finditer(text):
+            name = m.group(1)
+            if name.split()[0] not in _NOT_NAMES:
+                return name
+    return None
+
+
 def extract_rule(prompt, project):
     """Fields for a rule saved from the user's own words, or None if no cue.
 
@@ -220,6 +239,7 @@ def extract_rule(prompt, project):
         if nxt < len(all_s) and not is_cue(all_s[nxt]) and _WHY_NEXT.search(all_s[nxt]):
             why = all_s[nxt]
     return {
+        "who": extract_who(" ".join(all_s[i] for i in idx)),
         "text": text,
         "why": why,
         "until": extract_until(text, project),

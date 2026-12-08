@@ -442,6 +442,9 @@ def post_tool_use(inp, project):
     if not rule:
         return None
     msg = 'Ledger learned (%s): "%s". Why: %s.' % (rule["id"], rule["text"], rule["why"])
+    where = render.location(project, rule)
+    if where:
+        msg += " Added to %s: %s" % (where, render.rule_line(rule))
     return {"systemMessage": msg,
             "hookSpecificOutput": {"hookEventName": "PostToolUse",
                                    "additionalContext": msg + " The failing command is blocked from now on."}}
