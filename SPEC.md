@@ -97,7 +97,8 @@ Counters are not in `ledger.json`. They live in `state.json` under the rule id: 
 - `ledger add --text T --why W [--who NAME] [--scope G ...] [--until TYPE:VALUE] [--refs R ...] [--edit-glob G] [--bash-regex R] [--instead TEXT] [--kind K] [--replaces ID | --replaces-line N | --new]`
   - Before saving, finds similar active rules (same scope plus token overlap) **and** similar lines in `CLAUDE.md` outside the managed block. If any are found and none of `--replaces`, `--replaces-line` or `--new` is given, it saves nothing and prints the candidates, so Claude decides.
   - `--replaces-line N`: copies the old line into `replaced_lines`, then rewrites that one line in place in `CLAUDE.md` (a minimal one-line diff). The rule becomes `site: inline`. (Job 5.)
-- `ledger learn --failed CMD --works CMD --why W` records a lesson from a failure. (Job 4.)
+- `ledger learn --failed CMD --works CMD --why W [--who NAME]` records a lesson from a failure, blocks the failing command from the next try on (with "Use `works` instead"), and resolves it in `pending.json`. (Job 4.)
+- `ledger check` runs the job 2 checks and prints what it retired or found stale.
 - `ledger violation ID` counts a violation the user pointed out.
 - `ledger skip --why W` marks this turn's cue as handled when Claude judges it is not a rule.
 - `ledger check` runs every check, updates statuses, re-renders and prints a short report.
@@ -129,7 +130,7 @@ A nudge alone is easy for Claude to ignore, so a code check backs it up.
    - The hook tells the person with a one-line `systemMessage`: "Ledger saved: <text>".
    - **No nagging after a fallback save.** The fallback having to save means the `ledger` command is likely denied or not approved. From then on, until any `ledger` command succeeds again (`state.last_fallback` later than `state.last_handled`): UserPromptSubmit says Ledger saves it automatically and asks for nothing; Stop skips the block and saves directly; SessionStart lists the rules in full without asking to rewrite them.
    - Every reminder that asks for a `ledger` command adds: "If it is denied, don't retry: Ledger saves it automatically at the end of the turn. Never ask the user to run ledger commands."
-   A failed command in this turn with no `ledger learn` afterwards counts as a cue in the same way. Its fallback saves the failed command and the error's first line as a lesson in the same unrendered `capture: auto` state.
+   Failed commands do **not** make the Stop hook block: failures are frequent, and the PostToolUse pairing saves lessons without asking.
 
 ## Hooks
 
@@ -139,8 +140,8 @@ A nudge alone is easy for Claude to ignore, so a code check backs it up.
 | `UserPromptSubmit` | Strong cue patterns, as above. Also records whether the prompt asks to forget or remove a rule (for `ledger forget`). | 1, 5, 6 |
 | `PreToolUse` (Edit, Write, Read) | Injects active rules whose scope matches `tool_input.file_path`, **only the first time each rule applies in a session** (tracked in `state.json`), because the native `.claude/rules` load would otherwise repeat it. This mainly covers a `Write` to a new file, which may receive the native rule only after it is written. Then enforcement (below). Denies Claude's own Edit and Write on `.claude/ledger/**`. | 3, 6 |
 | `PreToolUse` (Bash) | Allows the plugin's own `ledger` commands so they don't prompt where the hook's allow is honoured (nothing depends on it: see the Stop fallback). Denies `ledger forget` unless the user's latest prompt asked to forget or remove a rule. Matches `bash_regex` rules and failure lessons: enforcement below. | 4, 6 |
-| `PostToolUseFailure` (Bash) | Saves the failed command and the first 200 characters of its error (redacted) to `pending.json`. Injects: "When you find the command that works, record it with `ledger learn`." | 4 |
-| `PostToolUse` (Bash) | If a pending failure exists from this session and this successful command is the same kind (the same purpose word, such as test, build, lint, install or run, or the same script name), it injects a ready-made `ledger learn --failed ... --works ...` suggestion. If the same command fails in two sessions, it auto-creates a lesson. | 4 |
+| `PostToolUseFailure` (Bash) | Job 4, built in `learn.py`. Only **wrong-way** failures count (exit 127, command not found, missing script, no make target, unknown command/option, missing module, no such file); a test run that fails because tests fail is ignored. Saves the command and the first error line (redacted) to `pending.json` (last 20). Tells Claude the project likely does it differently and that Ledger saves the lesson automatically when a working command follows (`ledger learn` adds the reason; quiet mode asks for nothing). The same wrong-way failure in two sessions, with no fix known, becomes an auto lesson that is shown at session start but not blocked. | 4 |
+| `PostToolUse` (Bash) | If an unresolved wrong-way failure from this session exists and this successful command does the same job differently (same purpose word or program like test/build/install/pytest, or the same arguments with another program such as `python` → `python3`; not just the same command with more flags), it saves the lesson "Use `works`, not `failed`" with the error as the why, renders it (native recall next session), and counts the failure as the first violation. A repeat of the failing command is then denied straight away with "Use `works` instead". | 4 |
 | `Stop` | The capture check, as above: blocks at most once per turn, then saves the rule itself if no `ledger` command succeeded. | 1, 4 |
 
 ### Enforcement (job 6) — built in `enforce.py`, `imports.py`

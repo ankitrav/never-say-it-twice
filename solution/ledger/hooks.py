@@ -7,7 +7,7 @@ Claude Code always keeps working.
 import re
 import shlex
 
-from . import checks, enforce, imports, match, redact, render, store
+from . import checks, enforce, imports, learn, match, redact, render, store
 
 DONT_RETRY = ("If it is denied, don't retry: Ledger saves it automatically at the end of the turn. "
               "Never ask the user to run ledger commands.")
@@ -302,9 +302,53 @@ def pre_tool_use(inp, project):
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "\n".join(warnings)}}
 
 
+# --- PostToolUseFailure / PostToolUse (job 4) ------------------------------------------
+
+
+def post_tool_use_failure(inp, project):
+    if inp.get("tool_name") != "Bash" or inp.get("is_interrupt"):
+        return None
+    cmd = ((inp.get("tool_input") or {}).get("command") or "").strip()
+    error = inp.get("error") or ""
+    if not cmd or is_ledger_command(cmd) or not learn.wrong_way(error):
+        return None
+    session = inp.get("session_id") or "default"
+    auto = learn.note_failure(project, session, cmd, error)
+    err = redact.redact(learn.first_error_line(error))
+    shown = redact.redact(cmd)
+    if auto_mode(store.load_state(project)):
+        text = ("Ledger: `%s` failed (%s), which suggests this project does it differently. Ledger remembers "
+                "what works automatically; no command needed." % (shown, err))
+    else:
+        text = ("Ledger: `%s` failed (%s), which suggests this project does it differently. Find how it is "
+                "done here (README, Makefile, package.json). Ledger saves the lesson automatically when a "
+                "working command for the same task follows; to add the reason, run `ledger learn --failed "
+                "\"%s\" --works \"...\" --why \"...\"`. %s" % (shown, err, shown, DONT_RETRY))
+    if auto:
+        text += " It failed in an earlier session too; saved as %s." % auto["id"]
+    return {"hookSpecificOutput": {"hookEventName": "PostToolUseFailure", "additionalContext": text}}
+
+
+def post_tool_use(inp, project):
+    if inp.get("tool_name") != "Bash":
+        return None
+    cmd = ((inp.get("tool_input") or {}).get("command") or "").strip()
+    if not cmd or is_ledger_command(cmd) or not learn.load_pending(project):
+        return None
+    rule = learn.pair_success(project, inp.get("session_id") or "default", cmd)
+    if not rule:
+        return None
+    msg = 'Ledger learned (%s): "%s". Why: %s.' % (rule["id"], rule["text"], rule["why"])
+    return {"systemMessage": msg,
+            "hookSpecificOutput": {"hookEventName": "PostToolUse",
+                                   "additionalContext": msg + " The failing command is blocked from now on."}}
+
+
 HANDLERS = {
     "session_start": session_start,
     "user_prompt_submit": user_prompt_submit,
     "stop": stop,
     "pre_tool_use": pre_tool_use,
+    "post_tool_use_failure": post_tool_use_failure,
+    "post_tool_use": post_tool_use,
 }

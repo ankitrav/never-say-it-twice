@@ -98,6 +98,16 @@ def cmd_list(project, a):
     return 0
 
 
+def cmd_learn(project, a):
+    from . import learn
+    rule = learn.save_lesson(project, a.failed.strip(), a.works.strip(),
+                             (a.why or "`%s` failed here" % a.failed).strip(), capture="manual", who=a.who)
+    store.mark_handled(project)
+    _print("Saved lesson %s: %s. `%s` is blocked from now on, with `%s` suggested instead."
+           % (rule["id"], rule["text"], a.failed, a.works))
+    return 0
+
+
 def cmd_check(project, a):
     report = checks.run(project)
     if not (report["retired"] or report["stale_rules"] or report["drift"]):
@@ -185,6 +195,12 @@ def build_parser():
     g.add_argument("--replaces", metavar="ID", help="this rule updates rule ID")
     g.add_argument("--new", action="store_true", help="save even though similar rules exist")
 
+    le = sub.add_parser("learn", help="record how the project really does something, after a command failed")
+    le.add_argument("--failed", required=True, help="the command that failed")
+    le.add_argument("--works", required=True, help="the command that works here")
+    le.add_argument("--why", help="why the first one fails here")
+    le.add_argument("--who", help="who said so, if the user named someone")
+
     skip = sub.add_parser("skip", help="the user's words were not a rule: mark this turn handled")
     skip.add_argument("--why", help="one line on why it is not a rule")
 
@@ -214,7 +230,7 @@ def main(argv=None):
         a.all = False
     handler = {
         "add": cmd_add, "skip": cmd_skip, "list": cmd_list, "status": cmd_list,
-        "render": cmd_render, "forget": cmd_forget, "violation": cmd_violation, "check": cmd_check,
+        "render": cmd_render, "forget": cmd_forget, "violation": cmd_violation, "check": cmd_check, "learn": cmd_learn,
     }[a.cmd]
     try:
         return handler(project, a)
