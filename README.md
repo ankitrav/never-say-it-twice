@@ -86,9 +86,12 @@ ledger list [--all]          ledger render            ledger forget ID   (only w
 ## Tests
 
 ```
-solution/tests/run                              # 182 unit and hook tests, on Python 3.9 and a newer python3
-solution/tests/scenarios/job1.sh [denied]       # job 1 through real Claude, the way try-plugin runs it
+solution/tests/run                              # 187 unit and hook tests, on Python 3.9 and a newer python3
+solution/tests/scenarios/run [normal|denied]    # all scenarios through real Claude, the way try-plugin runs it
+solution/tests/scenarios/job3.sh denied         # or one scenario on its own
 ```
+
+The scenarios cover each of the six jobs, plus secrets (pasted, from `.env`, printed in an error) and weak words (everyday wording must save nothing and block nothing). Each runs a few fresh `claude -p` sessions on a scratch repo with prompts a person would type, then prints PASS, PARTIAL or FAIL per check. `denied` mode denies the `ledger` command, so the fallbacks must do the work.
 
 ## Remove
 

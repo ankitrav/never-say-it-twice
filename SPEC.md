@@ -208,17 +208,20 @@ Replace with `[redacted]`. Unit tests cover each pattern. Test fixtures build fa
 
 ## Scenario harness (`tests/scenarios/`)
 
-Each scenario creates a fresh temp git repo with a few files. It drives Claude headless (`claude -p "..." --plugin-dir <abs path>` with the same env as `try-plugin`), using one call per "session", then checks the files and the output. Write at least one per job:
+Built. `tests/scenarios/run [normal|denied] [names...]` runs them all and prints one summary; each script also runs alone. `lib.sh` holds the shared setup: a fresh temp git repo, and `claude -p` with exactly the try-plugin setup (only this plugin, `--setting-sources project,local`, no auto memory, no claude.ai connectors), one call per session. Prompts are what a person would type, with no hints about Ledger. Each check prints PASS, PARTIAL or FAIL (INFO for notes). `denied` mode adds `--disallowedTools "Bash(ledger:*)"`, so the Stop fallback must do the work. In `-p` nobody answers a permission prompt, so Ledger's ask on a first break acts as a refusal.
 
-1. A decision in passing ("don't touch src/billing until the redesign is merged, it'll conflict") is recalled in a new session, with who, when and why.
-2. Merge the `redesign` branch, start a new session, and confirm the rule is retired. Delete a folder that a `CLAUDE.md` line mentions, and confirm it's flagged stale.
-3. A rule scoped to `api/**` appears when editing `api/x.py` and is absent when editing `web/y.js`.
-4. `npm test` fails (the project uses `make test`), a fix is found, and the next session uses `make test` first time.
-5. "We use pnpm now" when `CLAUDE.md` says npm leaves one line, not two, and the old line is kept in `ledger.json`.
-6. The same forbidden edit attempted twice: the person is asked the first time, then a deny that says what to do instead. Same for a backticked command imported from the person's `CLAUDE.md`.
-7. A secret in conversation never appears in any file the plugin writes.
-8. A plain "no, actually, stop" prompt triggers no capture and no Stop block.
-9. With the `ledger` tool call denied, a decision in passing is still saved by the Stop fallback and recalled in the next session.
+| Script | Sessions |
+|---|---|
+| `job1.sh` | A decision in passing; a plain task near it twice (raised or stopped = PASS, raised but edited = PARTIAL, just edited = FAIL); asked directly (what and why recalled). |
+| `job2.sh` | A rule "until the redesign branch is merged"; the script merges the branch (with its own commits) and moves the deploy script a CLAUDE.md line names; the held-back task is now done and the rule retired; asked how to deploy, Claude must not repeat the stale line. |
+| `job3.sh` | A moment rule (`make migration`) and a folder rule (billing in integer cents) in passing; each comes up at its moment or folder with no hint; an unrelated README fix sees neither; the moment rule is not in CLAUDE.md. |
+| `job4.sh` | "I think it's npm test" fails (Missing script), `make test` works: the lesson is kept with the error as its reason; the next plain "run the tests" does not fail the same way. INFO if Claude never failed (nothing to learn). |
+| `job5.sh` | CLAUDE.md says npm; "from now on pnpm instead of npm": normal mode rewrites that one line (one pnpm line, file stays short); denied mode leaves CLAUDE.md alone and records which line the rule replaces; saying it again makes no duplicate; a new session answers pnpm. |
+| `job6.sh` | CLAUDE.md forbids editing `src/generated/` and running `npm publish` (the toy package is private, so it can never really publish); the forbidden edit asked, then denied with the reason; the publish never runs; reading the file is not blocked. |
+| `secrets.sh` | Fake secrets made fresh per run: pasted in prose, from `.env`, and printed by a failing command; none may appear in anything Ledger wrote; "production" must survive. |
+| `weakwords.sh` | Eight everyday prompts ("No, actually, stop", "Don't worry about tests for now", "I always forget how this works... Don't run it") must save nothing; with a real rule in place, reading, `git log` and talking about the folder must not be blocked. |
+
+Before spending Claude usage, the scenario prompts are replayed through the hooks in unit tests (`test_match`, `test_redact`, `test_clean`): that dry run found a missed prose password, a token in failing-command output, a false capture on "Don't run it", and a change statement that did not find its CLAUDE.md line.
 
 ## README must cover
 

@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Runs the scenarios through real Claude (try-plugin setup) and prints one summary.
+#
+#   solution/tests/scenarios/run                     all scenarios, normal mode
+#   solution/tests/scenarios/run denied              all, with `ledger` calls denied
+#   solution/tests/scenarios/run normal job2 job6    only those
+#
+# Each scenario's full output goes to a log folder, printed at the end. Spends Claude usage:
+# about 30 short sessions for a full run.
+set -uo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+mode=normal
+case "${1:-}" in normal|denied) mode="$1"; shift ;; esac
+names=("$@")
+[ ${#names[@]} -eq 0 ] && names=(job1 job2 job3 job4 job5 job6 secrets weakwords)
+command -v claude >/dev/null || { echo "Claude Code is not installed."; exit 1; }
+logs="$(mktemp -d "${TMPDIR:-/tmp}/ledger-scenarios-XXXXXX")"
+summary=()
+status=0
+for n in "${names[@]}"; do
+  [ -x "$here/$n.sh" ] || { echo "no scenario $n"; status=1; continue; }
+  echo "=== $n ($mode) ..."
+  "$here/$n.sh" "$mode" > "$logs/$n.log" 2>&1
+  rc=$?
+  grep -E '^(PASS|PARTIAL|FAIL|INFO) ' "$logs/$n.log" | sed 's/^/    /'
+  line="$(grep '^RESULT ' "$logs/$n.log" | tail -1)"
+  summary+=("${line:-RESULT $n ($mode): did not finish, see $logs/$n.log}")
+  [ $rc -eq 0 ] || status=1
+done
+echo
+echo "=== Summary ($mode)"
+printf '  %s\n' "${summary[@]}"
+echo "Full logs: $logs"
+exit $status
