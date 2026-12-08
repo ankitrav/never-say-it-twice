@@ -7,7 +7,7 @@ Claude Code always keeps working.
 import re
 import shlex
 
-from . import match, redact, render, store
+from . import enforce, imports, match, redact, render, store
 
 DONT_RETRY = ("If it is denied, don't retry: Ledger saves it automatically at the end of the turn. "
               "Never ask the user to run ledger commands.")
@@ -29,6 +29,8 @@ def auto_mode(state):
     last_fallback = state.get("last_fallback")
     last_handled = state.get("last_handled")
     return bool(last_fallback and (not last_handled or last_fallback > last_handled))
+
+
 MAX_AUTO_SHOWN = 20
 
 
@@ -53,11 +55,19 @@ def describe_full(rule):
 
 
 def session_start(inp, project):
+    added, retired = imports.sync(project)
     data = store.load_ledger(project)
     if data["rules"]:
         render.render(project, data)
     quiet = auto_mode(store.load_state(project))
     parts = [AUTO_USAGE if quiet else USAGE]
+    if added:
+        parts.append("Ledger now enforces %d %s from CLAUDE.md (a warning the first time it is broken, "
+                     "then a block):" % (len(added), "rule" if len(added) == 1 else "rules"))
+        parts += ["- line %d: %s" % (r["source"]["line"], r["text"]) for r in added]
+    if retired:
+        parts.append("No longer enforced, because the line left CLAUDE.md: " +
+                     "; ".join('"%s"' % r["text"] for r in retired))
     auto = [r for r in data["rules"] if r.get("status") == "active" and r.get("capture") == "auto"]
     if auto and quiet:
         parts.append("Agreed in earlier sessions, saved by Ledger from the user's own words. "
@@ -79,6 +89,13 @@ def user_prompt_submit(inp, project):
     session = inp.get("session_id") or "default"
     prompt = inp.get("prompt") or ""
     cues = match.cue_sentences(prompt)
+    forget = enforce.forget_asked(prompt)
+    if forget:
+        with store.state_txn(project) as s:
+            s.setdefault("turns", {})[session] = {"start": store.now_iso(), "cue": False, "forget_ok": True}
+            s["forget_requested"] = store.now_iso()
+        if not cues:
+            return None
     if not cues:
         # Reset this session's turn, but only if we were tracking one: never create
         # .claude/ledger in a project just because a prompt was typed.
@@ -86,6 +103,18 @@ def user_prompt_submit(inp, project):
             with store.state_txn(project) as s:
                 s.setdefault("turns", {})[session] = {"start": store.now_iso(), "cue": False}
         return None
+    repeated = match.repeat_of(" ".join(cues), store.active_rules(project))
+    if repeated:
+        # The user restating an existing rule means it was broken: count it, don't save a copy.
+        n = enforce.count_violation(project, repeated["id"])
+        with store.state_txn(project) as s:
+            s.setdefault("turns", {})[session] = {"start": store.now_iso(), "cue": False}
+        more = (" Ledger blocks the action from now on." if (repeated.get("enforce") and n >= 2) else "")
+        return _context("UserPromptSubmit", (
+            'Ledger: the user\'s message repeats rule %s "%s" (%s, %s). It has now been broken %d time%s; '
+            "follow it. No need to record it again.%s" % (
+                repeated["id"], redact.redact(repeated.get("text", "")), repeated.get("who", "user"),
+                store.short_date(repeated.get("when")), n, "" if n == 1 else "s", more)))
     with store.state_txn(project) as s:
         turns = s.setdefault("turns", {})
         turns[session] = {"start": store.now_iso(), "cue": True, "prompt": prompt,
@@ -142,7 +171,8 @@ def stop(inp, project):
     for r in store.active_rules(project):
         if r.get("text") == fields["text"]:
             return None
-    fields.update({"capture": "auto", "origin": "user", "kind": "decision"})
+    fields.update({"capture": "auto", "origin": "user", "kind": "decision",
+                   "enforce": imports.enforce_from_words(fields["text"], fields.get("scope"), fields.get("until"))})
     rule = store.add_rule(project, fields)
     with store.state_txn(project) as s:
         s["last_fallback"] = store.now_iso()
@@ -176,17 +206,55 @@ def is_ledger_command(cmd):
     return bool(tokens) and tokens[0] == "ledger" and not any(t in _SHELL_OPS for t in tokens)
 
 
+def _deny(reason):
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                   "permissionDecisionReason": reason}}
+
+
+def _ledger_subcommand(cmd):
+    parts = cmd.split()
+    return parts[1] if len(parts) > 1 else ""
+
+
+_QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"")
+
+PROTECTED_REASON = ("Ledger's own files are changed only through the `ledger` command "
+                    "(`ledger add --replaces ID` to update a rule; `ledger forget ID` only when the user asks).")
+
+
 def pre_tool_use(inp, project):
-    if inp.get("tool_name") != "Bash":
+    tool = inp.get("tool_name") or ""
+    ti = inp.get("tool_input") or {}
+    session = inp.get("session_id") or "default"
+    state = store.load_state(project)
+    if tool == "Bash":
+        cmd = ti.get("command", "")
+        if is_ledger_command(cmd):
+            if _ledger_subcommand(cmd) == "forget" and not state.get("turns", {}).get(session, {}).get("forget_ok"):
+                return _deny("Only the user can retire a rule: run `ledger forget` only in a turn where they "
+                             "asked to forget it. Ask them first.")
+            return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
+                                           "permissionDecisionReason": "Ledger's own command"}}
+        if enforce.bash_touches_ledger_files(cmd):
+            return _deny(PROTECTED_REASON)
+        # Quoted text (commit messages, echo) is not a command being run.
+        ti = dict(ti, command=_QUOTED.sub("''", cmd))
+    elif tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+        rel = enforce.rel_path(project, ti.get("file_path") or ti.get("notebook_path"))
+        if enforce.protected_path(rel) or enforce.edits_managed_block(project, tool, ti):
+            return _deny(PROTECTED_REASON)
+    else:
         return None
-    cmd = (inp.get("tool_input") or {}).get("command", "")
-    if is_ledger_command(cmd):
-        return {"hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "allow",
-            "permissionDecisionReason": "Ledger's own command",
-        }}
-    return None
+    hits = enforce.matching_rules(project, tool, ti, store.active_rules(project))
+    if not hits:
+        return None
+    warnings = []
+    for r in hits:
+        n = enforce.count_violation(project, r["id"])
+        if n >= 2:
+            return _deny(enforce.deny_reason(r))
+        warnings.append(enforce.warning(r))
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "\n".join(warnings)}}
 
 
 HANDLERS = {

@@ -1,6 +1,7 @@
 """The `ledger` command Claude runs through Bash. See SPEC.md, "CLI".
 
-Exit codes: 0 done, 1 error, 2 usage, 3 similar rules found (nothing saved).
+Exit codes: 0 done, 1 error, 2 usage, 3 similar rules found (nothing saved),
+4 refused (forget without the user asking).
 Every success that records or dismisses a rule marks the turn handled, so the
 Stop hook's fallback knows it does not need to save anything itself.
 """
@@ -103,7 +104,39 @@ def cmd_render(project, a):
     return 0
 
 
+FORGET_WINDOW_SECONDS = 30 * 60
+
+
+def _forget_requested(project):
+    import datetime
+    asked = store.load_state(project).get("forget_requested")
+    if not asked:
+        return False
+    try:
+        t = datetime.datetime.strptime(asked, "%Y-%m-%dT%H:%M:%S.%fZ")
+    except ValueError:
+        return False
+    now = datetime.datetime.strptime(store.now_iso(), "%Y-%m-%dT%H:%M:%S.%fZ")
+    return (now - t).total_seconds() <= FORGET_WINDOW_SECONDS
+
+
+def cmd_violation(project, a):
+    from . import enforce
+    r = store.get_rule(project, a.id)
+    if not r or r.get("status") != "active":
+        _print("ledger: no active rule %s." % a.id)
+        return 2
+    n = enforce.count_violation(project, a.id)
+    store.mark_handled(project)
+    tail = " Ledger blocks it from now on." if (r.get("enforce") and n >= 2) else ""
+    _print("Counted: rule %s has been broken %d time%s.%s" % (a.id, n, "" if n == 1 else "s", tail))
+    return 0
+
+
 def cmd_forget(project, a):
+    if not _forget_requested(project):
+        _print("ledger: not forgotten. Only the user can retire a rule; ask them first.")
+        return 4
     with store.locked(project):
         data = store.load_ledger(project)
         r = store.get_rule(project, a.id, data)
@@ -147,6 +180,9 @@ def build_parser():
     sub.add_parser("status", help="same as list")
     sub.add_parser("render", help="rewrite CLAUDE.md's block and rules files from ledger.json")
 
+    vi = sub.add_parser("violation", help="the user pointed out that a rule was broken again")
+    vi.add_argument("id")
+
     fg = sub.add_parser("forget", help="retire a rule (only when the user asks)")
     fg.add_argument("id")
     fg.add_argument("--why")
@@ -164,7 +200,7 @@ def main(argv=None):
         a.all = False
     handler = {
         "add": cmd_add, "skip": cmd_skip, "list": cmd_list, "status": cmd_list,
-        "render": cmd_render, "forget": cmd_forget,
+        "render": cmd_render, "forget": cmd_forget, "violation": cmd_violation,
     }[a.cmd]
     try:
         return handler(project, a)

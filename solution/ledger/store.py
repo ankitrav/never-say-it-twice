@@ -172,26 +172,32 @@ RULE_DEFAULTS = {
 }
 
 
+def new_rule(project, data, fields):
+    """Create a rule inside an already loaded (and locked) ledger. The caller saves."""
+    rule = dict(RULE_DEFAULTS)
+    rule.update({k: v for k, v in fields.items() if v is not None})
+    rule["id"] = "r%d" % data["next_id"]
+    rule["who"] = author(project, fields.get("who"))
+    rule["when"] = fields.get("when") or now_iso()
+    rule["history"] = [{"when": rule["when"], "change": "created"}]
+    data["next_id"] += 1
+    replaced = fields.get("replaces")
+    if replaced:
+        for old in data["rules"]:
+            if old["id"] == replaced and old["status"] == "active":
+                old["status"] = "superseded"
+                old["status_reason"] = "replaced by %s" % rule["id"]
+                old.setdefault("history", []).append(
+                    {"when": rule["when"], "change": "superseded", "by": rule["id"]})
+    data["rules"].append(rule)
+    return rule
+
+
 def add_rule(project, fields):
     """Create a rule with provenance and save it. Returns the saved rule."""
     with locked(project):
         data = load_ledger(project)
-        rule = dict(RULE_DEFAULTS)
-        rule.update({k: v for k, v in fields.items() if v is not None})
-        rule["id"] = "r%d" % data["next_id"]
-        rule["who"] = author(project, fields.get("who"))
-        rule["when"] = fields.get("when") or now_iso()
-        rule["history"] = [{"when": rule["when"], "change": "created"}]
-        data["next_id"] += 1
-        replaced = fields.get("replaces")
-        if replaced:
-            for old in data["rules"]:
-                if old["id"] == replaced and old["status"] == "active":
-                    old["status"] = "superseded"
-                    old["status_reason"] = "replaced by %s" % rule["id"]
-                    old.setdefault("history", []).append(
-                        {"when": rule["when"], "change": "superseded", "by": rule["id"]})
-        data["rules"].append(rule)
+        rule = new_rule(project, data, fields)
         save_ledger(project, data)
         return redact.Redactor(project).obj(rule)
 

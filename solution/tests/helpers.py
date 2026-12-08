@@ -62,3 +62,41 @@ class ScratchRepo(object):
 
     def cleanup(self):
         shutil.rmtree(self.dir, ignore_errors=True)
+
+
+RUN_HOOK = os.path.join(ROOT, "hooks", "run.sh")
+LEDGER = os.path.join(ROOT, "bin", "ledger")
+
+
+def run_hook(project, event, payload, raw=None):
+    """Run the real hook command the way Claude Code does; returns parsed JSON or None."""
+    import json
+    env = dict(os.environ, CLAUDE_PROJECT_DIR=project, CLAUDE_PLUGIN_ROOT=ROOT)
+    data = raw if raw is not None else json.dumps(dict({"cwd": project, "hook_event_name": event}, **payload))
+    p = subprocess.run(["sh", RUN_HOOK, event], input=data, env=env, cwd=project,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=20)
+    if p.returncode != 0:
+        raise AssertionError("hook exited %d: %s" % (p.returncode, p.stderr))
+    out = p.stdout.strip()
+    return json.loads(out) if out else None
+
+
+def run_ledger(project, *args):
+    """Run the ledger CLI as Claude's Bash tool would (no CLAUDE_PROJECT_DIR)."""
+    env = dict(os.environ)
+    env.pop("CLAUDE_PROJECT_DIR", None)
+    p = subprocess.run([LEDGER] + list(args), cwd=project, env=env, stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, universal_newlines=True, timeout=20)
+    return p.returncode, p.stdout + p.stderr
+
+
+def decision(out):
+    return ((out or {}).get("hookSpecificOutput") or {}).get("permissionDecision")
+
+
+def reason(out):
+    return ((out or {}).get("hookSpecificOutput") or {}).get("permissionDecisionReason", "")
+
+
+def context(out):
+    return ((out or {}).get("hookSpecificOutput") or {}).get("additionalContext", "")

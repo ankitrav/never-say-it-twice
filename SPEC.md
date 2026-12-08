@@ -143,20 +143,28 @@ A nudge alone is easy for Claude to ignore, so a code check backs it up.
 | `PostToolUse` (Bash) | If a pending failure exists from this session and this successful command is the same kind (the same purpose word, such as test, build, lint, install or run, or the same script name), it injects a ready-made `ledger learn --failed ... --works ...` suggestion. If the same command fails in two sessions, it auto-creates a lesson. | 4 |
 | `Stop` | The capture check, as above: blocks at most once per turn, then saves the rule itself if no `ledger` command succeeded. | 1, 4 |
 
-### Enforcement (job 6)
+### Enforcement (job 6) — built in `enforce.py`, `imports.py`
 
-- Violations are counted by code in PreToolUse when an action matches a rule's `edit_glob` or `bash_regex`, and by `ledger violation ID` when the user repeats a rule. Counts live in `state.json`.
-- First violation: allow, with a warning as `additionalContext`, and count it.
-- From the second on: **deny**. The reason names the rule, who set it, when and why, and **always says what to do instead** (`enforce.instead`, e.g. "Use `make test` instead").
-- Claude cannot unblock itself: its edits to `.claude/ledger/**` are denied, and `ledger forget` needs the user to have asked.
+- Violations are counted by code in PreToolUse when an action matches a rule's `edit_glob` (Edit, Write, MultiEdit, NotebookEdit) or `bash_regex` (Bash; quoted text such as commit messages is ignored). They are also counted by `ledger violation ID`, and when the user's message restates an active rule (similarity of 0.6 or more and no change words such as "now", "instead", "any more"). A restatement is not saved as a new rule. Counts live in `state.json`.
+- First violation: allowed, with a warning as `additionalContext` ("Ledger will block it next time").
+- From the second on: **deny**. The reason names the rule, who set it, when and why, and **always says what to do instead** (`enforce.instead`, e.g. "Use `make test` instead (CLAUDE.md line 4)").
+- A rule saved by the Stop fallback gets an enforce pattern when its wording is clear: "don't touch/edit <path>" plus a scope gives an `edit_glob`; "don't run `X`" or "use `X` instead of `Y`" gives a `bash_regex`.
+- Claude cannot unblock itself:
+  - Edit/Write on `.claude/ledger/**` or `.claude/rules/ledger-*.md` is denied.
+  - An Edit whose text overlaps the managed block in CLAUDE.md, or a Write that changes the block, is denied.
+  - Bash commands that touch those files are denied unless every part is read-only (cat, grep, git diff/log/show, ...; no `>`).
+  - `ledger forget` is denied in PreToolUse unless the user's prompt in this turn of this session asked to forget, drop or remove a rule. The CLI also refuses unless such a request was made in the last 30 minutes (exit 4).
 
 ### Conservative import of the person's own lines (job 6)
 
-At SessionStart, `imports.py` scans `CLAUDE.md` outside the block and imports **only** lines that name a **backticked** command or path in one of these forms:
-- ``use `X` (not|instead of) `Y` `` / ``(never|don't|do not) (run|use) `Y` ``: bash regex on `Y`; instead: "Use `X` instead" when `X` was given, otherwise "Don't run `Y`; see CLAUDE.md line N".
-- ``(never|don't|do not) (edit|touch|modify|change) `P` ``: edit glob from `P`; instead: "Leave `P` alone, as CLAUDE.md line N says; ask the user first".
+At SessionStart, `imports.sync` scans `CLAUDE.md` outside the block and fenced code. It imports **only** lines that name a **backticked** command or path, in one of these forms, at the start of the line (after a list marker):
+- ``use `X` instead of `Y` `` / ``use `X`, not `Y` ``: bash regex on `Y` at a command boundary (`npm test` matches `cd a && npm test -w`, not `pnpm test`); instead: "Use `X` instead (CLAUDE.md line N)".
+- ``(never|don't|do not) (run|use) `Y` ``: bash regex on `Y`; instead: "Use `X` instead" if the line also says ``use `X` ``, otherwise "Don't run `Y`; see CLAUDE.md line N".
+- ``(never|don't|do not) (edit|touch|modify|change) `P` ``: edit glob from `P` (a folder becomes `P/**`; an unknown path without an extension is skipped); instead: "Leave `P` alone, as CLAUDE.md line N says; ask the user first".
 
-Anything else is not imported, with no guessing. Imported rules are `origin: import`, `site: inline`, and follow the same warn-first, then deny path. A wrong block on the person's machine is worse than a missed one.
+A line is skipped when its rule part (before `;`, `,`, " because", ...) has a condition or hedge: if, when, until, unless, without, asking, first, in CI, in production, maybe, usually, prefer, any more, "?". Example: "Don't run `deploy.sh` without asking" is not imported, because a block can't know whether the user asked. The text after the separator becomes the why.
+
+Imported rules are `origin: import`, `site: inline`, and follow the same warn-first, then deny path. When the line leaves CLAUDE.md the rule is retired ("no longer in CLAUDE.md"); if the line comes back, the rule comes back. A rule the user forgot is never resurrected. SessionStart reports newly enforced lines and retired ones. Nothing is written when CLAUDE.md has no importable lines. A wrong block on the person's machine is worse than a missed one.
 
 ## Deterministic checks (`checks.py`, run at SessionStart)
 

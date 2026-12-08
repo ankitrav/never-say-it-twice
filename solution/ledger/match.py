@@ -249,3 +249,15 @@ def similar(text, rules, limit=3, threshold=0.2):
             scored.append((score, r))
     scored.sort(key=lambda x: -x[0])
     return [r for _s, r in scored[:limit]]
+
+
+_CHANGE = re.compile(r"\b(?:now|instead|any ?more|no longer|switch(?:ed)?|changed?|actually|from now on|going forward)\b", _FLAGS)
+
+
+def repeat_of(text, rules, threshold=0.6):
+    """The active rule the user is restating, or None. A message that changes a rule
+    ("use X instead now") is an update, not a repeat."""
+    if _CHANGE.search(_norm(text)):
+        return None
+    best = similar(text, rules, limit=1, threshold=threshold)
+    return best[0] if best else None
