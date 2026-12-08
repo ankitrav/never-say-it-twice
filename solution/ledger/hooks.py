@@ -48,6 +48,10 @@ def describe_full(rule):
         line += "; until: " + u
     if rule.get("scope"):
         line += "; applies to: " + ", ".join(rule["scope"])
+    sup = rule.get("supersedes_line")
+    if sup:
+        line += '; replaces %s line %d: "%s" - this newer rule wins' % (
+            sup.get("file", "CLAUDE.md"), sup.get("line", 0), sup.get("text", "").strip())
     return line + ")"
 
 
@@ -98,6 +102,9 @@ def _check_report(project, quiet):
         out += ['- %s "%s" (%s, %s): %s' % (r["id"], r.get("text", ""), r.get("who", "user"),
                                             store.short_date(r.get("when")), r.get("status_reason", ""))
                 for r in unreported]
+    for r in report.get("deduped", []):
+        out.append("Ledger dropped its own copy of rule %s: %s line %d already says it." % (
+            r["id"], r["source"]["file"], r["source"]["line"]))
     stale_sig = sorted("%s|%s" % (r["id"], r.get("stale_reason", "")) for r in report["stale_rules"])
     drift_sig = sorted("%s|%d|%s" % (d["file"], d["line"], d["ref"]) for d in report["drift"])
     fix = ("Ask the user whether it still applies." if quiet else
@@ -183,6 +190,12 @@ def user_prompt_submit(inp, project):
     if sims:
         msg.append("If it updates one of these existing rules, add --replaces ID instead of a new rule:")
         msg += ["  %s: %s" % (r["id"], redact.redact(r.get("text", ""))) for r in sims]
+    lines = match.similar_lines(" ".join(cues), project)
+    if lines:
+        msg.append("If it changes one of these lines in CLAUDE.md, rewrite that line in place with "
+                   "--replaces-line N instead of adding a new rule:")
+        msg += ["  %s line %d: %s  (to rewrite it: --replaces-line %d)" % (
+            l["file"], l["line"], redact.redact(l["text"].strip()), l["line"]) for l in lines]
     msg.append("If it is not a rule after all, run `ledger skip --why \"...\"`. " + DONT_RETRY)
     return _context("UserPromptSubmit", "\n".join(msg))
 
@@ -216,6 +229,10 @@ def stop(inp, project):
     for r in store.active_rules(project):
         if r.get("text") == fields["text"]:
             return None
+    if match._CHANGE.search(fields["text"]):
+        lines = match.similar_lines(fields["text"], project, threshold=0.3, limit=1)
+        if lines:
+            fields["supersedes_line"] = lines[0]
     fields.update({"capture": "auto", "origin": "user", "kind": "decision",
                    "enforce": imports.enforce_from_words(fields["text"], fields.get("scope"), fields.get("until"))})
     rule = store.add_rule(project, fields)

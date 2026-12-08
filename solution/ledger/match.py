@@ -237,8 +237,8 @@ _STOP = {
 
 
 def _tokens(text):
-    return {w for w in re.findall(r"[a-z0-9][a-z0-9._\-/]*", _norm(text).lower())
-            if len(w) >= 3 and w not in _STOP}
+    words = (w.rstrip(".,;:!?)/") for w in re.findall(r"[a-z0-9][a-z0-9._\-/]*", _norm(text).lower()))
+    return {w for w in words if len(w) >= 3 and w not in _STOP}
 
 
 def similar(text, rules, limit=3, threshold=0.2):
@@ -271,3 +271,40 @@ def repeat_of(text, rules, threshold=0.6):
         return None
     best = similar(text, rules, limit=1, threshold=threshold)
     return best[0] if best else None
+
+
+def person_lines(project):
+    """(file, line number, text) for the person's own lines in CLAUDE.md: outside
+    Ledger's block and code fences, not headings, comments or blank lines."""
+    from . import render
+    path = render.claude_md_path(project)
+    rel = os.path.relpath(path, project)
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return []
+    out, in_block, in_fence = [], False, False
+    for n, line in enumerate(lines, 1):
+        if render.START in line:
+            in_block = True
+            continue
+        if render.END in line:
+            in_block = False
+            continue
+        if line.lstrip().startswith(("```", "~~~")):
+            in_fence = not in_fence
+            continue
+        t = line.strip()
+        if in_block or in_fence or not t or t.startswith(("#", "<!--", "---")):
+            continue
+        out.append((rel, n, line))
+    return out
+
+
+def similar_lines(text, project, threshold=0.3, limit=3):
+    """The person's CLAUDE.md lines that say something close to text, best first."""
+    pseudo = [{"id": "%s:%d" % (f, n), "text": line, "status": "active", "_file": f, "_line": n}
+              for f, n, line in person_lines(project)]
+    return [{"file": r["_file"], "line": r["_line"], "text": r["text"]}
+            for r in similar(text, pseudo, limit=limit, threshold=threshold)]

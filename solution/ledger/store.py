@@ -101,6 +101,12 @@ def write_text(project, path, text, redactor=None):
     _atomic_write(path, r.text(text))
 
 
+def write_raw(path, text):
+    """Write a file whose Ledger-made parts were already redacted, leaving the
+    person's own text (e.g. the rest of CLAUDE.md) exactly as it was."""
+    _atomic_write(path, text)
+
+
 def _write_json(project, name, obj, redactor=None):
     r = redactor or redact.Redactor(project)
     clean = r.obj(obj)

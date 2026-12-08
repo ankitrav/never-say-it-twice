@@ -62,7 +62,9 @@ Each rule has a `site`:
 - `block`: rendered in the managed block (or in a rules file when it has a scope).
 - `inline`: lives in the person's own lines in `CLAUDE.md`. Imported rules, and rules created with `--replaces-line`, are `inline`.
 
-An `inline` rule is never rendered into the block, and a `block` rule never appears among the person's own lines. `ledger check` asserts this: if the block and the person's lines both hold the same rule (matched by text similarity), the block copy is dropped and it reports this.
+An `inline` rule is never rendered into the block, and a `block` rule never appears among the person's own lines. `checks.run` (every SessionStart) enforces this: if a block rule and one of the person's lines say the same thing (similarity 0.6 or more), the rule becomes `inline` and points at that line, the block copy disappears, and SessionStart says so. If the person deletes or rewrites the line an inline rule lives in, the rule is retired ("line no longer in CLAUDE.md").
+
+Ledger never changes the person's own text by accident: only Ledger's own lines (the block, rules files, a `--replaces-line` line) are redacted and written; the rest of CLAUDE.md is kept byte for byte, so a commit hash or UUID in their notes is never touched.
 
 ## Rule record (`ledger.json`)
 
@@ -96,7 +98,9 @@ Counters are not in `ledger.json`. They live in `state.json` under the rule id: 
 
 - `ledger add --text T --why W [--who NAME] [--scope G ...] [--until TYPE:VALUE] [--refs R ...] [--edit-glob G] [--bash-regex R] [--instead TEXT] [--kind K] [--replaces ID | --replaces-line N | --new]`
   - Before saving, finds similar active rules (same scope plus token overlap) **and** similar lines in `CLAUDE.md` outside the managed block. If any are found and none of `--replaces`, `--replaces-line` or `--new` is given, it saves nothing and prints the candidates, so Claude decides.
-  - `--replaces-line N`: copies the old line into `replaced_lines`, then rewrites that one line in place in `CLAUDE.md` (a minimal one-line diff). The rule becomes `site: inline`. (Job 5.)
+  - The similar-line check covers the person's own CLAUDE.md lines (outside the block, code fences, headings). It prints each one with its concrete fix, e.g. "CLAUDE.md line 3: - Use npm for everything. (to rewrite it: --replaces-line 3)". UserPromptSubmit lists them the same way.
+  - `--replaces-line N`: only for one of the person's instruction lines (not blank, a heading, a fence or Ledger's block; otherwise exit 2 and nothing changes). It copies the old line into `replaced_lines`, then rewrites that one line in place, keeping its list marker: `- Use pnpm, not npm. Why: lockfile is pnpm-lock.yaml. (Ankit, 2026-12-08)`. That is a one-line diff, and it prints the old and new line so the person sees the exact change. The rule becomes `site: inline`. (Job 5.)
+  - The Stop fallback, when the user's words change something ("now", "instead", ...) that one of the person's lines says, records `supersedes_line`. SessionStart then shows the rule with "replaces CLAUDE.md line N: "…" - this newer rule wins", so Claude never follows the old line, without the person's file being edited blindly.
 - `ledger learn --failed CMD --works CMD --why W [--who NAME]` records a lesson from a failure, blocks the failing command from the next try on (with "Use `works` instead"), and resolves it in `pending.json`. (Job 4.)
 - `ledger check` runs the job 2 checks and prints what it retired or found stale.
 - `ledger violation ID` counts a violation the user pointed out.
@@ -178,7 +182,7 @@ Imported rules are `origin: import`, `site: inline`, and follow the same warn-fi
 - `refs`: a path that no longer exists, an npm/pnpm/yarn/bun script missing from `package.json`, or a `make` target missing from the Makefile sets `stale_reason`. The rule stays active (never silently removed); SessionStart lists it and tells Claude to ask the person, then update with `--replaces` or, if they say so, `forget`.
 - Native instruction drift: backticked paths (known extension or trailing `/`; `.env*`, globs, URLs, code like `client.fetch()` and refs like `origin/main` are ignored) and `make`/`npm run` commands in `CLAUDE.md` outside the block and in `.claude/rules/*.md` (not Ledger's own) that no longer exist are reported with file and line number. Claude is told to show the person the exact change and edit only if they agree. Ledger never edits those lines itself.
 - Reports are in full when new or changed, and one short "still stale: …" line otherwise, so they don't flood every session.
-- One rule, one place (job 5, not built yet).
+- One rule, one place (job 5): see "One rule, one place" above.
 - Extension: rules with `hits == 0` after N sessions are flagged as candidates to retire.
 
 ## Redactor (hard gate, `redact.py`)

@@ -176,7 +176,7 @@ def native_drift(project):
 
 def run(project):
     """Run every check, update ledger.json, re-render. Returns a report dict."""
-    report = {"retired": [], "stale_rules": [], "drift": []}
+    report = {"retired": [], "stale_rules": [], "drift": [], "deduped": []}
     data = store.load_ledger(project)
     if data["rules"]:
         with store.locked(project):
@@ -184,9 +184,30 @@ def run(project):
             changed = False
             now = store.now_iso()
             scripts, targets = _package_scripts(project), _make_targets(project)
+            from . import match
+            person = match.person_lines(project)
+            person_text = {line for _f, _n, line in person}
             for r in data["rules"]:
                 if r.get("status") != "active":
                     continue
+                src = r.get("source") or {}
+                if r.get("site") == "inline" and r.get("origin") != "import" and src.get("text"):
+                    if src["text"] not in person_text:
+                        r["status"] = "retired"
+                        r["status_reason"] = "line no longer in %s" % src.get("file", "CLAUDE.md")
+                        r.setdefault("history", []).append({"when": now, "change": "retired", "why": r["status_reason"]})
+                        report["retired"].append(r)
+                        changed = True
+                        continue
+                if render.renderable(r) and not r.get("scope"):
+                    dup = match.similar_lines(r.get("text", ""), project, threshold=0.6, limit=1)
+                    if dup:
+                        r["site"] = "inline"
+                        r["source"] = dup[0]
+                        r.setdefault("history", []).append(
+                            {"when": now, "change": "block copy dropped", "why": "%s line %d says it" % (dup[0]["file"], dup[0]["line"])})
+                        report["deduped"].append(r)
+                        changed = True
                 met, why = until_met(project, r.get("until"))
                 if met:
                     r["status"] = "retired"
@@ -208,8 +229,9 @@ def run(project):
                     report["stale_rules"].append(r)
             if changed:
                 store.save_ledger(project, data)
-        if report["retired"]:
+        if report["retired"] or report["deduped"]:
             render.render(project)
+        if report["retired"]:
             with store.state_txn(project) as s:
                 pending = s.setdefault("retired_unreported", [])
                 pending += [r["id"] for r in report["retired"] if r["id"] not in pending]

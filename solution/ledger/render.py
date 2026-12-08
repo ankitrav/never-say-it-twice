@@ -11,7 +11,7 @@ so an unchanged ledger gives zero diff.
 import os
 import re
 
-from . import store
+from . import redact, store
 
 START = "<!-- ledger:start -->"
 END = "<!-- ledger:end -->"
@@ -40,8 +40,8 @@ def _sentence(text):
     return text if text.endswith((".", "!", "?")) else text + "."
 
 
-def rule_line(rule):
-    parts = ["- " + _sentence(rule.get("text", ""))]
+def rule_line(rule, marker="- ", with_id=True):
+    parts = [marker + _sentence(rule.get("text", ""))]
     why = (rule.get("why") or "").strip()
     if why:
         parts.append("Why: " + _sentence(why))
@@ -50,7 +50,8 @@ def rule_line(rule):
     tail = ", ".join(meta)
     if u:
         tail += "; until: " + u
-    tail += ", " + rule["id"]
+    if with_id:
+        tail += ", " + rule["id"]
     parts.append("(%s)" % tail)
     return " ".join(parts)
 
@@ -87,12 +88,13 @@ def _write_if_changed(project, path, text, changed):
     d = os.path.dirname(path)
     if not os.path.isdir(d):
         os.makedirs(d)
-    store.write_text(project, path, text)
+    store.write_raw(path, text)  # Ledger's lines are redacted when built; the person's text stays as is
     changed.append(os.path.relpath(path, project))
 
 
 def _render_claude_md(project, rules, changed):
-    lines = [rule_line(r) for r in rules][-MAX_BLOCK_LINES:]
+    red = redact.Redactor(project)
+    lines = [red.text(rule_line(r)) for r in rules][-MAX_BLOCK_LINES:]
     path = claude_md_path(project)
     current = _read(path)
     if current is None and not lines:
@@ -116,6 +118,7 @@ def _render_claude_md(project, rules, changed):
 
 
 def _render_rules_files(project, rules, changed):
+    red = redact.Redactor(project)
     groups = {}
     for r in rules:
         key = tuple(r["scope"])
@@ -129,7 +132,7 @@ def _render_rules_files(project, rules, changed):
         body = ("---\npaths:\n" + globs + "\n---\n"
                 + "# Ledger rules for %s\n" % ", ".join(scope)
                 + "<!-- Managed by the Ledger plugin: change with `ledger add --replaces ID`, not by hand. -->\n"
-                + "\n".join(rule_line(r) for r in rs) + "\n")
+                + "\n".join(red.text(rule_line(r)) for r in rs) + "\n")
         wanted[name] = body
     d = os.path.join(project, RULES_DIR)
     for name, body in sorted(wanted.items()):

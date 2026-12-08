@@ -6,6 +6,8 @@ Every success that records or dismisses a rule marks the turn handled, so the
 Stop hook's fallback knows it does not need to save anything itself.
 """
 import argparse
+import os
+import re
 import sys
 
 from . import checks, gitinfo, match, redact, render, store
@@ -34,13 +36,20 @@ def cmd_add(project, a):
     if a.replaces and not store.get_rule(project, a.replaces, data):
         _print("ledger: no rule %s. Run `ledger list` to see ids." % a.replaces)
         return 2
+    if a.replaces_line is not None:
+        return _add_replacing_line(project, a)
     if not a.replaces and not a.new:
         cands = [r for r in match.similar(a.text, store.active_rules(project, data))]
-        if cands:
-            _print("Not saved: similar rules exist. Replace the outdated one, or keep both:")
+        lines = match.similar_lines(a.text, project)
+        if cands or lines:
+            _print("Not saved: something similar already exists. Replace the outdated one, or keep both:")
             for r in cands:
-                _print("  %s: %s" % (r["id"], r["text"]))
-            _print("Run again with --replaces ID (update that rule) or --new (it is a different rule).")
+                _print("  rule %s: %s" % (r["id"], r["text"]))
+            for l in lines:
+                _print("  %s line %d: %s  (to rewrite it: --replaces-line %d)" % (
+                    l["file"], l["line"], l["text"].strip(), l["line"]))
+            _print("Run again with --replaces ID (update that rule), --replaces-line N (rewrite that "
+                   "CLAUDE.md line in place), or --new (it is a different rule).")
             return 3
     enforce = None
     if a.edit_glob or a.bash_regex or a.instead:
@@ -63,6 +72,45 @@ def cmd_add(project, a):
     if a.replaces:
         msg += " (replaces %s)" % a.replaces
     _print(msg + "\nWritten to: " + where)
+    return 0
+
+
+_MARKER = re.compile(r"^(\s*(?:[-*+]|\d+[.)])\s+)")
+
+
+def _add_replacing_line(project, a):
+    """Rewrite one line of the person's CLAUDE.md in place, keeping the old line in
+    ledger.json. The rule then lives in that line only (site: inline)."""
+    md = render.claude_md_path(project)
+    rel = os.path.relpath(md, project)
+    allowed = {n: line for _f, n, line in match.person_lines(project)}
+    n = a.replaces_line
+    if n not in allowed:
+        _print("ledger: %s line %d is not one of the person's instruction lines (blank, heading, "
+               "Ledger's block or out of range). Nothing changed." % (rel, n))
+        return 2
+    with open(md, encoding="utf-8") as f:
+        text = f.read()
+    lines = text.split("\n")
+    old = lines[n - 1]
+    m = _MARKER.match(old)
+    marker = m.group(1) if m else ""
+    now = store.now_iso()
+    fields = {"text": a.text.strip(), "why": (a.why or "").strip(), "who": store.author(project, a.who),
+              "when": now, "until": parse_until(a.until, project)}
+    red = redact.Redactor(project)
+    new_line = red.text(render.rule_line(dict(fields, id=""), marker=marker or "", with_id=False))
+    enforce = None
+    if a.edit_glob or a.bash_regex or a.instead:
+        enforce = {"edit_glob": a.edit_glob, "bash_regex": a.bash_regex, "instead": a.instead}
+    rule = store.add_rule(project, dict(fields, kind=a.kind, scope=a.scope or [], refs=a.refs or [],
+                                        enforce=enforce, site="inline",
+                                        replaced_lines=[{"file": rel, "line": n, "text": old, "when": now}],
+                                        source={"file": rel, "line": n, "text": new_line}))
+    lines[n - 1] = new_line
+    store.write_raw(md, "\n".join(lines))
+    store.mark_handled(project)
+    _print("Saved %s and rewrote %s line %d in place.\n  was: %s\n  now: %s" % (rule["id"], rel, n, old.strip(), new_line.strip()))
     return 0
 
 
@@ -194,6 +242,8 @@ def build_parser():
     g = add.add_mutually_exclusive_group()
     g.add_argument("--replaces", metavar="ID", help="this rule updates rule ID")
     g.add_argument("--new", action="store_true", help="save even though similar rules exist")
+    g.add_argument("--replaces-line", type=int, metavar="N",
+                   help="rewrite line N of CLAUDE.md in place with this rule (the old line is kept in ledger.json)")
 
     le = sub.add_parser("learn", help="record how the project really does something, after a command failed")
     le.add_argument("--failed", required=True, help="the command that failed")
