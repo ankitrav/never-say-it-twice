@@ -35,7 +35,32 @@ CUES = [re.compile(p, _FLAGS) for p in [
     r"\bstop\s+(?:using|doing|running|adding|calling|editing)\b",
     r"\bthe reason (?:is|was)\b",
     r"\bthat's why we\b",
+    # Decisions by anyone: "Fred decided we...", "the team agreed to...", "we settled on...".
+    # "I decided to look at it first" is about this task, not a rule.
+    r"\b(?:decided|agreed|settled)\s+(?:that|we|on)\b",
+    r"(?<!\bI )\b(?:decided|agreed)\s+to\b",
+    r"\bbeen\s+(?:decided|agreed)\b",
+    # "Every new migration must...", "Commits should follow...": a subject (not a pronoun,
+    # not "all of these") then a modal. "...should pass now" is an expectation, not a rule.
+    r"^\W*(?!(?:it|it's|this|that|there|these|those|i|we|you|he|she|they|which|what|who|"
+    r"all of|each of|one of|some of|any of)\b)(?:[\w'./\-]+\s+){1,5}?"
+    r"(?:must|should|needs to|need to|has to|have to)\s+(?:not\s+|never\s+|always\s+)?[a-z]+\b(?!.*\b(?:now|after this|after that|once this|once that)\b)",
+    # Imperative always/never at the start of a clause: "When releasing, always bump...".
+    r"(?:^|[,;:]\s*)(?:please\s+)?(?:always|never)\s+(?!(?:mind|seen|been|had|heard|thought|the|a|an|this|that|my|so|again)\b)[a-z]{3,}",
+    r"\b(?:is|are)\s+(?:always|never)\s+[a-z]+ed\b",
+    # "We switched to ruff", "we've moved from Jest to Vitest" (not "we moved to the next ticket").
+    r"\bwe(?:'ve|\s+have)?\s+(?:now\s+)?(?:switched|moved|migrated)\s+(?:over\s+)?(?:to|from)\s+"
+    r"(?!(?:the\s+)?(?:next|other|another|main|master)\b)",
+    r"\bwe(?:'re|\s+are)?\s+(?:use|using)\s+\S+(?:\s+\S+)?\s+now\b",
+    r"\bwe\s+now\s+(?:use|deploy|build|run|host|store|ship|test|write|release)\b",
+    r"\buse\s+[^,.;]{1,40}?,?\s+not\s+[\w`]",
+    r"\b(?:our|the)\s+(?:convention|rule|policy|standard|practice)\s+(?:here\s+)?is\s*(?::|(?:to|that|we|never|always|no)\b)",
+    r"(?:^|[,;:]\s*)prefer\s+.+?\s+(?:over|to|instead of|rather than)\s+",
 ]]
+
+# A question is not a rule ("Should we always use pnpm?"), unless it carries durable
+# wording ("Can you remember that the staging DB resets nightly?").
+_STRONG = re.compile(r"\b(?:from now on|going forward|in (?:the )?future|remember (?:that|to))\b", _FLAGS)
 
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
 _WHY_IN = re.compile(
@@ -77,7 +102,10 @@ _ONE_OFF = re.compile(
 
 
 def is_cue(sentence):
-    if not any(p.search(sentence) for p in CUES):
+    if sentence.rstrip().endswith("?") and not _STRONG.search(sentence):
+        return False
+    body = _LEAD_IN.sub("", sentence).strip() or sentence
+    if not any(p.search(sentence) or p.search(body) for p in CUES):
         return False
     return not (_ONE_OFF.search(sentence) and not _DURABLE.search(sentence))
 
@@ -286,7 +314,7 @@ def similar(text, rules, limit=3, threshold=0.2):
     return [r for _s, r in scored[:limit]]
 
 
-_CHANGE = re.compile(r"\b(?:now|instead|any ?more|no longer|switch(?:ed)?|changed?|actually|from now on|going forward)\b", _FLAGS)
+_CHANGE = re.compile(r"\b(?:now|instead|any ?more|no longer|switch(?:ed)?|moved|migrated|changed?|actually|from now on|going forward)\b", _FLAGS)
 
 
 def repeat_of(text, rules, threshold=0.6):
