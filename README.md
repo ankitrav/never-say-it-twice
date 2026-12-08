@@ -80,6 +80,20 @@ Every write shows the exact line added or removed, so you always see the change 
 - **Stale things are flagged, not deleted.** A rule whose referenced script or path is gone, or a CLAUDE.md line pointing at moved code, is reported for Claude to raise with you. Your lines are only changed when you agree.
 - **Fail safe.** Any hook error means no output and exit 0, so Claude Code keeps working. Hooks run in well under a second and in Python's isolated mode, so nothing in the project can shadow Ledger's code.
 
+## Extensions
+
+Beyond the six jobs:
+
+- **`/ledger:ledger`**: a read-only report of every rule, with why, who, when, where it applies, how it is guarded and what it replaced.
+- **Task and moment rules**: "when migrating", "before releasing" or "if you touch the payment code" come up only when your prompt, a command or a file path matches, once per session, and never load everywhere.
+- **Lessons from failed commands**: a wrong-way failure followed by what works becomes "Use `make test`, not `npm test`", even when a pipe (`npm test 2>&1 | tail`) hides the exit code.
+- **Ask, then deny, then stop and ask**: the first break asks you, later ones are denied with what to do instead, and after repeated retries Claude is told to stop and ask you whether the rule still applies. Writing through the shell (`sed -i`, `cp`, `>`) counts as an edit.
+- **Forget only on request**: `ledger forget` runs only in a turn where you asked to drop a rule, and Claude cannot edit Ledger's files or block to unblock itself.
+- **Works without approvals**: if the `ledger` command is never approved, the Stop hook saves the rule from your own words.
+- **Stale lines with a pointer**: a path in your CLAUDE.md that moved is reported with where git says it went.
+- **Your CLAUDE.md kept as it is**: clear lines are enforced without being rewritten. CRLF and non-UTF-8 files are handled, and Ledger's lines are the only ones it redacts or changes.
+- **A scenario harness**: eight real-Claude scenarios, in normal and denied modes.
+
 ## Secrets
 
 Nothing Ledger keeps may hold a secret. Every write goes through `solution/ledger/redact.py` first:
@@ -114,7 +128,13 @@ solution/tests/scenarios/run [normal|denied]    # all scenarios through real Cla
 solution/tests/scenarios/job3.sh denied         # or one scenario on its own
 ```
 
+**Results:** 8 scenarios, all checks pass through real Claude, normal and denied modes, on 8 December 2026, 7:10 PM IST. 210 unit and hook tests pass on Python 3.9.6 and 3.14.
+
 The scenarios cover each of the six jobs, plus secrets (pasted, from `.env`, printed in an error) and weak words (everyday wording must save nothing and block nothing). Each runs a few fresh `claude -p` sessions on a scratch repo with prompts a person would type, then prints PASS, PARTIAL or FAIL per check. `denied` mode denies the `ledger` command, so the fallbacks must do the work.
+
+## How this was built
+
+Built with Claude Code, with the work log in `.worklog/`. Ankit made every design decision. Claude laid out options and recommended one, and Ankit chose. Ankit also reviewed Claude's output in a second window for second opinions; the decisions stayed with Ankit. Late in the build, a separate agent reviewed the code with fresh eyes. Its findings were each reproduced, turned into a failing test, then fixed.
 
 ## Remove
 
