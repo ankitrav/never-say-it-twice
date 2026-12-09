@@ -26,7 +26,7 @@ WRONG_WAY = re.compile(
     re.I | re.M)
 PURPOSE = {"test", "build", "lint", "install", "start", "dev", "format", "fmt", "typecheck", "check",
            "migrate", "serve", "deploy", "seed", "bundle", "compile", "run"}
-PROGRAM_PURPOSE = {"pytest": "test", "jest": "test", "vitest": "test", "mocha": "test", "rspec": "test",
+PROGRAM_PURPOSE = {"pytest": "test", "unittest": "test", "jest": "test", "vitest": "test", "mocha": "test", "rspec": "test",
                    "tsc": "typecheck", "mypy": "typecheck", "eslint": "lint", "ruff": "lint",
                    "flake8": "lint", "prettier": "format", "black": "format"}
 MAX_PENDING = 20
@@ -132,7 +132,15 @@ def _purposes(tokens):
 def same_purpose(failed, works):
     """Does `works` do the same job `failed` tried to do, in a different way?"""
     a, b = _tokens(failed), _tokens(works)
-    if not a or not b or works.strip().startswith(failed.strip()):
+    if not a or not b:
+        return False
+    # `PYTHONPATH=src python3 -m unittest x` fixes `python3 -m unittest x`: the setting is the fix.
+    env = re.compile(r"^[a-z_][a-z0-9_]*=")
+    a_env, b_env = [t for t in a if env.match(t)], [t for t in b if env.match(t)]
+    a_cmd, b_cmd = [t for t in a if not env.match(t)], [t for t in b if not env.match(t)]
+    if set(b_env) - set(a_env) and b_cmd[:len(a_cmd)] == a_cmd:
+        return True
+    if works.strip().startswith(failed.strip()):
         return False
     if len(a) > 1 and a[1:] == b[1:] and a[0] != b[0]:
         return True  # python -> python3, npm install -> pnpm install
@@ -189,6 +197,13 @@ def _resolve(project, failed):
         save_pending(project, pending)
 
 
+def lesson_regex(cmd):
+    """The failing command where a command starts (line start or after ; & | ( ), so the
+    fix `PYTHONPATH=src python3 -m unittest x` is not blocked as `python3 -m unittest x`."""
+    words = [re.escape(w) for w in cmd.split()]
+    return r"(?:^|[;&|(])\s*" + r"\s+".join(words) + r"(?=$|[\s;&|)])"
+
+
 def save_lesson(project, failed, works, why, capture="paired", who=None):
     """A lesson that blocks the failing command from the next try on. Built from the
     redacted commands, so a password in them never reaches the regex or the text."""
@@ -201,7 +216,7 @@ def save_lesson(project, failed, works, why, capture="paired", who=None):
         "who": who,
         "kind": "lesson", "origin": "failure", "capture": capture,
         "refs": [works],
-        "enforce": {"edit_glob": None, "bash_regex": imports.command_regex(failed),
+        "enforce": {"edit_glob": None, "bash_regex": lesson_regex(failed),
                     "instead": "Use `%s` instead" % works},
     })
     enforce.count_violation(project, rule["id"])  # the failure itself was the first time
@@ -218,6 +233,8 @@ def pair_success(project, session, command):
             continue
         failed = p.get("command", "")
         for core in segments(command):
+            if _head(core) in READING:
+                continue  # `grep test README.md` reads about the job, it does not do it
             if same_purpose(failed, core) and not _lesson_exists(project, failed):
                 why = "`%s` failed here: %s" % (failed, p.get("error", ""))
                 return save_lesson(project, failed, core, why)

@@ -14,8 +14,8 @@ MAX_RETIRED = 5
 
 
 def _command_from_regex(rx):
-    """imports.command_regex("npm test") back to "npm test", for display."""
-    m = re.match(r"^\(\?:\^\|\[[^\]]*\]\)(.*)\(\?=\$\|\[[^\]]*\]\)$", rx or "")
+    """imports.command_regex / learn.lesson_regex("npm test") back to "npm test", for display."""
+    m = re.match(r"^\(\?:\^\|\[[^\]]*\]\)(?:\\s\*)?(.*)\(\?=\$\|\[[^\]]*\]\)$", rx or "")
     body = m.group(1) if m else (rx or "")
     body = body.replace(r"\s+", " ")
     return re.sub(r"\\(.)", r"\1", body)

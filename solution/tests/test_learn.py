@@ -32,6 +32,13 @@ class Classify(unittest.TestCase):
         self.assertTrue(learn.same_purpose("npm install", "pnpm install"))
         self.assertFalse(learn.same_purpose("npm test", "npm run build"))
         self.assertFalse(learn.same_purpose("npm test", "ls -la"))
+        # Demo dry run: a src/ layout fixed by a setting in front, or by the Makefile.
+        f = "python3 -m unittest tests.test_money"
+        self.assertTrue(learn.same_purpose(f, "PYTHONPATH=src python3 -m unittest tests.test_money"))
+        self.assertTrue(learn.same_purpose(f, "PYTHONPATH=src python3 -m unittest tests.test_money -v"))
+        self.assertTrue(learn.same_purpose(f, "make test"))
+        self.assertFalse(learn.same_purpose(f, "python3 -m unittest tests.test_money -v"))  # a plain retry
+        self.assertFalse(learn.same_purpose(f, "PYTHONPATH=src python3 scripts/seed.py"))
 
 
 class Flow(unittest.TestCase):
@@ -90,6 +97,25 @@ class Flow(unittest.TestCase):
         return run_hook(self.p, "post_tool_use", {
             "session_id": session, "tool_name": "Bash", "tool_input": {"command": cmd},
             "tool_response": {"stdout": stdout, "stderr": "", "interrupted": False}})
+
+    def test_src_layout_fixed_by_a_setting_becomes_a_lesson_without_blocking_the_fix(self):
+        # Demo dry run (chapter 4): `python3 -m unittest x` fails, the PYTHONPATH form works.
+        err = ("Exit code 1\nE\n======\nERROR: test_money (unittest.loader._FailedTest)\n"
+               "ImportError: Failed to import test module: test_money\n"
+               "ModuleNotFoundError: No module named 'expenses'\n\nFAILED (errors=1)")
+        self.assertIsNotNone(self.fail("python3 -m unittest tests.test_money", err))
+        # Reading about it is not the fix (real run: `grep -n -i -A3 test README.md` was saved).
+        self.assertIsNone(self.ok("grep -n -i -A3 test README.md CLAUDE.md"))
+        self.assertIsNone(self.ok("cat Makefile"))
+        out = self.ok("PYTHONPATH=src python3 -m unittest tests.test_money -v")
+        self.assertIn("Ledger learned", out["systemMessage"])
+        self.assertIn("PYTHONPATH=src", context(out))
+        # The working form, on another module, stays allowed; the failing form is blocked.
+        self.assertNotEqual(decision(self.bash("PYTHONPATH=src python3 -m unittest tests.test_money", "s2")), "deny")
+        self.assertNotEqual(decision(self.bash("PYTHONPATH=src python3 -m unittest tests.test_monthly", "s2")), "deny")
+        self.assertEqual(decision(self.bash("cd /x && python3 -m unittest tests.test_money", "s2")), "deny")
+        self.assertNotEqual(decision(self.bash("make test", "s2")), "deny")
+        self.assertEqual(decision(self.bash("python3 -m unittest tests.test_money", "s2")), "deny")
 
     def test_failure_hidden_by_a_pipe_still_counts(self):
         # scenarios/job4.sh, real run: Claude piped npm test into tail, so the call exited 0.
