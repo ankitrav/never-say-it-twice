@@ -159,12 +159,37 @@ def save_pending(project, pending):
 
 
 def _lesson_exists(project, failed):
-    rx = imports.command_regex(failed)
+    """A rule already covers this command: its block matches it, or a lesson names it."""
     for r in store.active_rules(project):
-        e = r.get("enforce") or {}
-        if e.get("bash_regex") == rx or (r.get("kind") == "lesson" and failed in r.get("text", "")):
+        rx = (r.get("enforce") or {}).get("bash_regex")
+        try:
+            if rx and re.search(rx, failed):
+                return True
+        except re.error:
+            pass
+        if r.get("kind") == "lesson" and failed in r.get("text", ""):
             return True
     return False
+
+
+_TARGET = re.compile(r"^[^-][^\s]*(?:/|::|\.py$|\.[jt]sx?$)|^[A-Za-z_]\w*(?:\.\w+)+$")
+
+
+def general_lesson(failed, works):
+    """Drop the test targets a test command was run on, so one lesson covers every module:
+    `python3 -m unittest tests.test_money` / `PYTHONPATH=src python3 -m unittest tests.test_money -v`
+    -> `python3 -m unittest <tests>` / `PYTHONPATH=src python3 -m unittest -v <tests>`.
+    Only for test runners: `node scripts/build.js` keeps its script."""
+    a = failed.split()
+    i = len(a)
+    while i > 1 and _TARGET.match(a[i - 1]):
+        i -= 1
+    if i == len(a) or "test" not in _purposes(_tokens(" ".join(a[:i]))):
+        return failed, works
+    targets = set(a[i:])
+    kept = [t for t in works.split() if t not in targets]
+    gw = " ".join(kept) + (" <tests>" if len(kept) < len(works.split()) else "")
+    return " ".join(a[:i]) + " <tests>", gw
 
 
 def note_failure(project, session, command, error):
@@ -210,17 +235,20 @@ def save_lesson(project, failed, works, why, capture="paired", who=None):
     from . import redact
     red = redact.Redactor(project)
     failed, works, why = red.text(failed), red.text(works), red.text(why)
+    original = failed
+    failed, works = general_lesson(failed, works)
+    block = failed[:-len(" <tests>")] if failed.endswith(" <tests>") else failed
     rule = store.add_rule(project, {
         "text": "Use `%s`, not `%s`" % (works, failed),
         "why": why,
         "who": who,
         "kind": "lesson", "origin": "failure", "capture": capture,
         "refs": [works],
-        "enforce": {"edit_glob": None, "bash_regex": lesson_regex(failed),
+        "enforce": {"edit_glob": None, "bash_regex": lesson_regex(block),
                     "instead": "Use `%s` instead" % works},
     })
     enforce.count_violation(project, rule["id"])  # the failure itself was the first time
-    _resolve(project, failed)
+    _resolve(project, original)
     render.render(project)
     return rule
 
