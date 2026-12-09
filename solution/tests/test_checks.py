@@ -183,6 +183,25 @@ class NativeDrift(unittest.TestCase):
         ctx2 = context(run_hook(self.p, "session_start", {"session_id": "b"}))  # each session starts fresh
         self.assertIn("config/settings.yml", ctx2)
 
+    def test_bare_file_names_found_anywhere_in_the_project(self):
+        # Demo dry run: "`src/expenses/`: one module per concern (`models.py`, `db.py`)" was
+        # flagged as "no longer exists" because the bare names were looked up at the root.
+        from helpers import git
+        self.repo.write("src/pkg/models.py", "x\n")
+        self.repo.write("src/pkg/db.py", "x\n")
+        self.repo.write("CLAUDE.md", self.MD + "- `src/pkg/`: one module per concern (`models.py`, `db.py`, `gone.py`).\n")
+        git(self.p, "add", "-A"); git(self.p, "commit", "-qm", "pkg")
+        found = [(d["line"], d["ref"]) for d in checks.native_drift(self.p)]
+        self.assertIn((13, "gone.py"), found)
+        self.assertNotIn((13, "models.py"), found)
+        self.assertNotIn((13, "db.py"), found)
+        # A bare name still counts as gone once no file of that name is left anywhere.
+        git(self.p, "rm", "-q", "src/pkg/db.py"); git(self.p, "commit", "-qm", "drop db")
+        checks._NAMES.clear()
+        found = [(d["line"], d["ref"]) for d in checks.native_drift(self.p)]
+        self.assertIn((13, "db.py"), found)
+        self.assertNotIn((13, "models.py"), found)
+
     def test_rules_files_checked_but_not_ledgers_own(self):
         self.repo.write(".claude/rules/api.md", "---\npaths:\n  - \"api/**\"\n---\n- See `api/handlers/`.\n")
         found = checks.native_drift(self.p)

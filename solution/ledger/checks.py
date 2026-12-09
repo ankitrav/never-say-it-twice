@@ -116,7 +116,7 @@ def ref_problem(project, ref, scripts=None, targets=None):
     path = ref[2:] if ref.startswith("./") else ref
     if looks_like_path(path) or ("/" in path and not _NOT_A_PATH.search(path) and
                                  os.path.isdir(os.path.join(project, path.split("/")[0]))):
-        if not os.path.exists(os.path.join(project, path.rstrip("/"))):
+        if not os.path.exists(os.path.join(project, path.rstrip("/"))) and not _bare_name_found(project, path):
             from . import gitinfo
             mv = gitinfo.moved(project, path)
             if mv and mv["to"] and os.path.exists(os.path.join(project, mv["to"].rstrip("/"))):
@@ -126,6 +126,27 @@ def ref_problem(project, ref, scripts=None, targets=None):
                 return "`%s` no longer exists; git shows it was deleted in %s (\"%s\")" % (ref, mv["sha"], mv["subject"])
             return "`%s` no longer exists" % ref
     return None
+
+
+_NAMES = {}
+
+
+def _bare_name_found(project, path):
+    """A bare file name ("`models.py`", listed under `src/pkg/` in prose) is fine if a file
+    with that name exists anywhere in the project: it is rarely meant to be at the root."""
+    if "/" in path or "\\" in path:
+        return False
+    if project not in _NAMES:
+        code, out = gitinfo._git(project, "ls-files", "-co", "--exclude-standard")
+        if code == 0:
+            names = {os.path.basename(f) for f in out.splitlines() if f}
+        else:
+            names = set()
+            for base, dirs, files in os.walk(project):
+                dirs[:] = [d for d in dirs if not d.startswith(".") and d != "node_modules"]
+                names.update(files)
+        _NAMES[project] = names
+    return path in _NAMES[project]
 
 
 # --- native drift -------------------------------------------------------------------
