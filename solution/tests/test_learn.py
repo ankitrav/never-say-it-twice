@@ -117,6 +117,38 @@ class Flow(unittest.TestCase):
         self.assertNotEqual(decision(self.bash("make test", "s2")), "deny")
         self.assertEqual(decision(self.bash("python3 -m unittest tests.test_money", "s2")), "deny")
 
+    def test_one_lesson_covers_every_test_module(self):
+        # Demo dry run: a lesson per module ("tests.test_money", then "tests.test_models").
+        err = "Exit code 1\nModuleNotFoundError: No module named 'expenses'\n\nFAILED (errors=1)"
+        self.fail("python3 -m unittest tests.test_money", err)
+        out = self.ok("PYTHONPATH=src python3 -m unittest tests.test_money -v")
+        r = store.load_ledger(self.p)["rules"][0]
+        self.assertEqual(r["text"], "Use `PYTHONPATH=src python3 -m unittest -v <tests>`, "
+                                    "not `python3 -m unittest <tests>`")
+        self.assertNotIn("test_money", r["text"])
+        self.assertIn("test_money", r["why"])  # the reason keeps what really failed
+        self.assertFalse([p for p in learn.load_pending(self.p) if not p.get("resolved")])
+        # Any other module, or the whole suite, the plain way: denied, with what works.
+        for cmd in ("python3 -m unittest tests.test_models", "python3 -m unittest"):
+            out = self.bash(cmd, "s3")
+            self.assertEqual(decision(out), "deny", cmd)
+            self.assertIn("PYTHONPATH=src python3 -m unittest -v <tests>", reason(out))
+        self.assertNotEqual(decision(self.bash("PYTHONPATH=src python3 -m unittest tests.test_models", "s3")), "deny")
+        # A second failure on another module does not add a second lesson.
+        self.fail("python3 -m unittest tests.test_models", err, session="s4")
+        self.ok("PYTHONPATH=src python3 -m unittest tests.test_models", session="s4")
+        self.assertEqual(len([x for x in store.load_ledger(self.p)["rules"] if x["kind"] == "lesson"]), 1)
+
+    def test_general_lesson_only_for_test_runners(self):
+        g = learn.general_lesson
+        self.assertEqual(g("pytest tests/test_cart.py::test_total", "python3 -m pytest tests/test_cart.py::test_total"),
+                         ("pytest <tests>", "python3 -m pytest <tests>"))
+        self.assertEqual(g("npm test -- src/cart.test.js", "make test"), ("npm test -- <tests>", "make test"))
+        self.assertEqual(g("node scripts/build.js", "make build"), ("node scripts/build.js", "make build"))
+        self.assertEqual(g("python manage.py migrate", "python3 manage.py migrate"),
+                         ("python manage.py migrate", "python3 manage.py migrate"))
+        self.assertEqual(g("npm test", "make test"), ("npm test", "make test"))
+
     def test_failure_hidden_by_a_pipe_still_counts(self):
         # scenarios/job4.sh, real run: Claude piped npm test into tail, so the call exited 0.
         out = 'npm error Missing script: "test"\nnpm error\nnpm error To see a list of scripts, run:\nnpm error   npm run'
